@@ -1,0 +1,18 @@
+$ErrorActionPreference = "Stop"
+
+$hkcu = [Microsoft.Win32.Registry]::CurrentUser
+$subKeys = @(
+    "Software\Classes\*\shell\RustyRAR.Compress",
+    "Software\Classes\Directory\shell\RustyRAR.Compress"
+)
+
+foreach ($ext in @(".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst")) {
+    $subKeys += "Software\Classes\SystemFileAssociations\$ext\shell\RustyRAR.ExtractHere"
+    $subKeys += "Software\Classes\SystemFileAssociations\$ext\shell\RustyRAR.ExtractFolder"
+}
+
+foreach ($k in $subKeys) {
+    $hkcu.DeleteSubKeyTree($k, $false)
+}
+
+Write-Host "Removed RustyRAR per-user Explorer context menu entries from HKCU."
