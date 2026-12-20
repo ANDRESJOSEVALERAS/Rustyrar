@@ -155,3 +155,14 @@ export interface ContextMenuStatus {
   enabled: boolean;
   executable: string | null;
 }
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  notes: string;
+  installerUrl: string | null;
+  installerName: string | null;
+  installerSize: number | null;
+}

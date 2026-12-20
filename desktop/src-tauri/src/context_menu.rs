@@ -39,7 +39,11 @@ pub fn set_enabled(enable: bool) -> Result<ContextMenuStatus, String> {
     if !enable {
         let _ = hkcu.delete_subkey_all(r"Software\Classes\*\shell\RustyRAR.Compress");
         let _ = hkcu.delete_subkey_all(r"Software\Classes\Directory\shell\RustyRAR.Compress");
+        let _ = hkcu.delete_subkey_all(r"Software\Classes\Applications\rustyrar-desktop.exe");
         for ext in exts {
+            let _ = hkcu.delete_subkey_all(format!(
+                r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.Open"
+            ));
             let _ = hkcu.delete_subkey_all(format!(
                 r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.ExtractHere"
             ));
@@ -87,7 +91,47 @@ pub fn set_enabled(enable: bool) -> Result<ContextMenuStatus, String> {
         .set_value("", &format!("\"{exe_str}\" create \"%1.zip\" \"%1\""))
         .map_err(|e| e.to_string())?;
 
+    // Register in Windows "Open with..." menu for supported archive extensions
+    let (app_key, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe")
+        .map_err(|e| e.to_string())?;
+    app_key
+        .set_value("FriendlyAppName", &"RustyRAR")
+        .map_err(|e| e.to_string())?;
+    let (app_icon, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\DefaultIcon")
+        .map_err(|e| e.to_string())?;
+    app_icon.set_value("", &icon_val).map_err(|e| e.to_string())?;
+    let (app_cmd, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\open\command")
+        .map_err(|e| e.to_string())?;
+    app_cmd
+        .set_value("", &format!("\"{exe_str}\" \"%1\""))
+        .map_err(|e| e.to_string())?;
+    let (supported, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\SupportedTypes")
+        .map_err(|e| e.to_string())?;
     for ext in exts {
+        supported.set_value(ext, &"").map_err(|e| e.to_string())?;
+    }
+
+    for ext in exts {
+        let base_open =
+            format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.Open");
+        let (k_open, _) = hkcu.create_subkey(&base_open).map_err(|e| e.to_string())?;
+        k_open
+            .set_value("", &"Open with RustyRAR")
+            .map_err(|e| e.to_string())?;
+        k_open
+            .set_value("Icon", &icon_val)
+            .map_err(|e| e.to_string())?;
+        let (k_open_cmd, _) = hkcu
+            .create_subkey(format!(r"{base_open}\command"))
+            .map_err(|e| e.to_string())?;
+        k_open_cmd
+            .set_value("", &format!("\"{exe_str}\" \"%1\""))
+            .map_err(|e| e.to_string())?;
+
         let base_here =
             format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.ExtractHere");
         let (k_here, _) = hkcu.create_subkey(&base_here).map_err(|e| e.to_string())?;

@@ -36,6 +36,7 @@ import type {
   DensityMode,
   ExtractTarget,
   ThemeMode,
+  UpdateInfo,
 } from "@/types/archive";
 
 /* --- Create Archive Dialog --- */
@@ -528,6 +529,13 @@ interface SettingsDialogProps {
   onDensityChange: (density: DensityMode) => void;
   contextMenuStatus: ContextMenuStatus;
   onToggleContextMenu: (enable: boolean) => Promise<void>;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  updateError: string | null;
+  onCheckUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
 }
 
 export function SettingsDialog({
@@ -539,6 +547,13 @@ export function SettingsDialog({
   onDensityChange,
   contextMenuStatus,
   onToggleContextMenu,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  installingUpdate,
+  updateError,
+  onCheckUpdate,
+  onInstallUpdate,
 }: SettingsDialogProps) {
   const [savingCtx, setSavingCtx] = useState(false);
   const [ctxErr, setCtxErr] = useState<string | null>(null);
@@ -626,11 +641,63 @@ export function SettingsDialog({
 
           <Separator className="my-1" />
 
+          {/* Updates section */}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13px] font-medium text-foreground">Updates</span>
+                <span className="text-[12px] text-[var(--rr-text-subtle)]">
+                  {checkingUpdate
+                    ? "Checking GitHub Releases for updates…"
+                    : updateInfo?.updateAvailable
+                      ? `New version available: v${updateInfo.latestVersion} (installed: v${appVersion})`
+                      : updateInfo
+                        ? `You are up to date (v${appVersion})`
+                        : `Current version: v${appVersion}`}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingUpdate || installingUpdate}
+                  onClick={() => void onCheckUpdate()}
+                >
+                  {checkingUpdate ? "Checking…" : "Check now"}
+                </Button>
+                {updateInfo?.updateAvailable && updateInfo.installerUrl && updateInfo.installerName ? (
+                  <Button
+                    size="sm"
+                    disabled={installingUpdate}
+                    onClick={() => void onInstallUpdate()}
+                  >
+                    {installingUpdate ? "Updating…" : "Update now"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {updateInfo?.updateAvailable && updateInfo.notes ? (
+              <div className="max-h-24 overflow-y-auto rounded-[var(--rr-r-8)] border border-[var(--rr-line)] bg-[var(--rr-surface)] p-2.5 text-[11px] whitespace-pre-wrap text-[var(--rr-text-muted)]">
+                {updateInfo.notes.slice(0, 600)}
+              </div>
+            ) : null}
+
+            {updateError ? (
+              <Alert variant="destructive">
+                <AlertCircle className="size-4 shrink-0" />
+                <span>{updateError}</span>
+              </Alert>
+            ) : null}
+          </div>
+
+          <Separator className="my-1" />
+
           <div className="flex items-center justify-between gap-4 text-[12px]">
             <div className="flex flex-col gap-0.5">
               <span className="font-medium text-foreground">About RustyRAR</span>
               <span className="text-[var(--rr-text-subtle)]">
-                Version 0.1.0, by Sujalx7
+                Version {appVersion}, by Sujalx7
               </span>
             </div>
             <a

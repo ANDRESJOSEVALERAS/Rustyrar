@@ -169,7 +169,7 @@ pub fn create_zip(
             .collect::<Result<Vec<_>, RustyRarError>>()
     })?;
 
-    let out_file = BufWriter::new(File::create(output_path)?);
+    let out_file = BufWriter::with_capacity(1024 * 1024, File::create(output_path)?);
     let mut writer = ZipWriter::new(out_file);
 
     let base_options = if level == CompressionLevel::Store {
@@ -208,9 +208,16 @@ pub fn create_zip(
                     file_options
                 };
                 writer.start_file(&entry.archive_path, opts)?;
-                let mut f = BufReader::new(File::open(&entry.disk_path)?);
+                let mut f = BufReader::with_capacity(1024 * 1024, File::open(&entry.disk_path)?);
                 let mut tw = TrackedWriter::new(&mut writer, tracker, cancel);
-                io::copy(&mut f, &mut tw)?;
+                let mut buf = vec![0u8; 1024 * 1024];
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    tw.write_all(&buf[..n])?;
+                }
                 tracker.inc_files(1);
             }
         }
@@ -299,7 +306,11 @@ pub fn extract_zip(
         file_indices
             .par_chunks(16)
             .try_for_each(|chunk| -> Result<(), RustyRarError> {
-                let mut local_archive = ZipArchive::new(BufReader::new(File::open(archive_path)?))?;
+                let mut local_archive = ZipArchive::new(BufReader::with_capacity(
+                    1024 * 1024,
+                    File::open(archive_path)?,
+                ))?;
+                let mut copy_buf = vec![0u8; 1024 * 1024];
                 for &idx in chunk {
                     cancel.check()?;
                     let mut entry = if let Some(pw) = pw_owned.as_deref() {
@@ -322,9 +333,18 @@ pub fn extract_zip(
                     if let Some(parent) = target.parent() {
                         fs::create_dir_all(parent)?;
                     }
-                    let mut writer =
-                        TrackedWriter::new(BufWriter::new(File::create(&target)?), tracker, cancel);
-                    io::copy(&mut entry, &mut writer)?;
+                    let mut writer = TrackedWriter::new(
+                        BufWriter::with_capacity(1024 * 1024, File::create(&target)?),
+                        tracker,
+                        cancel,
+                    );
+                    loop {
+                        let n = entry.read(&mut copy_buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        writer.write_all(&copy_buf[..n])?;
+                    }
                     writer.flush()?;
                     tracker.inc_files(1);
                 }

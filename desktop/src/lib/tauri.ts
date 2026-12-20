@@ -14,6 +14,7 @@ import type {
   PreviewContent,
   QuickPlace,
   StartupAction,
+  UpdateInfo,
 } from "@/types/archive";
 
 export function isTauriRuntime(): boolean {
@@ -110,6 +111,19 @@ export async function getContextMenuStatus(): Promise<ContextMenuStatus> {
 
 export async function setContextMenuEnabled(enabled: boolean): Promise<ContextMenuStatus> {
   return invoke<ContextMenuStatus>("set_context_menu_enabled_cmd", { enabled });
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return "0.3.0";
+  return invoke<string>("get_app_version_cmd");
+}
+
+export async function checkForUpdate(): Promise<UpdateInfo> {
+  return invoke<UpdateInfo>("check_for_update_cmd");
+}
+
+export async function installUpdate(installerUrl: string, installerName: string): Promise<void> {
+  return invoke<void>("install_update_cmd", { installerUrl, installerName });
 }
 
 export async function isArchiveFile(path: string): Promise<boolean> {

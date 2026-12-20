@@ -19,10 +19,13 @@ import {
 } from "@/components/Dialogs";
 import {
   cancelJob,
+  checkForUpdate,
+  getAppVersion,
   getContextMenuStatus,
   getQuickPlaces,
   getStartupAction,
   getStartupArchive,
+  installUpdate,
   isArchiveFile,
   listArchive,
   listDiskDirectory,
@@ -52,6 +55,7 @@ import type {
   ProgressEvent,
   QuickPlace,
   ThemeMode,
+  UpdateInfo,
 } from "@/types/archive";
 
 interface HistoryFrame {
@@ -139,6 +143,11 @@ export function App() {
     enabled: false,
     executable: null,
   });
+  const [appVersion, setAppVersion] = useState("0.3.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [dropHover, setDropHover] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -296,15 +305,24 @@ export function App() {
       startupStartedRef.current = true;
 
       try {
-        const [places, startup, startupAction, ctx] = await Promise.all([
+        const [places, startup, startupAction, ctx, ver] = await Promise.all([
           getQuickPlaces(),
           getStartupArchive(),
           getStartupAction(),
           getContextMenuStatus(),
+          getAppVersion(),
         ]);
         if (disposed) return;
         setQuickPlaces(places);
         setContextMenuStatus(ctx);
+        setAppVersion(ver);
+
+        // Silent background update check (fails quietly when offline)
+        void checkForUpdate()
+          .then((info) => {
+            if (!disposed) setUpdateInfo(info);
+          })
+          .catch(() => {});
 
         if (startupAction) {
           if (startupAction.kind === "extractHere" || startupAction.kind === "extractToFolder") {
@@ -746,6 +764,7 @@ export function App() {
           theme={theme}
           onCycleTheme={cycleTheme}
           onOpenSettings={() => setSettingsOpen(true)}
+          updateAvailableVersion={updateInfo?.updateAvailable ? updateInfo.latestVersion : null}
         />
 
         <div className="flex min-h-0 flex-1">
@@ -1017,6 +1036,34 @@ export function App() {
           onToggleContextMenu={async (enable) => {
             const next = await setContextMenuEnabled(enable);
             setContextMenuStatus(next);
+          }}
+          appVersion={appVersion}
+          updateInfo={updateInfo}
+          checkingUpdate={checkingUpdate}
+          installingUpdate={installingUpdate}
+          updateError={updateError}
+          onCheckUpdate={async () => {
+            setCheckingUpdate(true);
+            setUpdateError(null);
+            try {
+              const info = await checkForUpdate();
+              setUpdateInfo(info);
+            } catch (err) {
+              setUpdateError(String((err as { message?: string })?.message ?? err));
+            } finally {
+              setCheckingUpdate(false);
+            }
+          }}
+          onInstallUpdate={async () => {
+            if (!updateInfo?.installerUrl || !updateInfo.installerName) return;
+            setInstallingUpdate(true);
+            setUpdateError(null);
+            try {
+              await installUpdate(updateInfo.installerUrl, updateInfo.installerName);
+            } catch (err) {
+              setUpdateError(String((err as { message?: string })?.message ?? err));
+              setInstallingUpdate(false);
+            }
           }}
         />
       </div>

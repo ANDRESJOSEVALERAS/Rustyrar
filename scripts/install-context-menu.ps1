@@ -41,9 +41,24 @@ function Set-ShellCommand([string]$subKey, [string]$label, [string]$cmd) {
 Set-ShellCommand "Software\Classes\*\shell\RustyRAR.Compress" "Compress with RustyRAR" "`"$ExecutablePath`" create `"%1.zip`" `"%1`""
 Set-ShellCommand "Software\Classes\Directory\shell\RustyRAR.Compress" "Compress with RustyRAR" "`"$ExecutablePath`" create `"%1.zip`" `"%1`""
 
+# Register in Windows native "Open with..." dialog for archive extensions
+$appKey = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe", $true)
+$appKey.SetValue("FriendlyAppName", "RustyRAR")
+$appKey.Dispose()
+$appIcon = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe\DefaultIcon", $true)
+$appIcon.SetValue("", $icon)
+$appIcon.Dispose()
+$appCmd = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe\shell\open\command", $true)
+$appCmd.SetValue("", "`"$ExecutablePath`" `"%1`"")
+$appCmd.Dispose()
+$supKey = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe\SupportedTypes", $true)
+
 foreach ($ext in @(".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst")) {
+    $supKey.SetValue($ext, "")
+    Set-ShellCommand "Software\Classes\SystemFileAssociations\$ext\shell\RustyRAR.Open" "Open with RustyRAR" "`"$ExecutablePath`" `"%1`""
     Set-ShellCommand "Software\Classes\SystemFileAssociations\$ext\shell\RustyRAR.ExtractHere" "Extract Here (RustyRAR)" "`"$ExecutablePath`" extract --here `"%1`""
     Set-ShellCommand "Software\Classes\SystemFileAssociations\$ext\shell\RustyRAR.ExtractFolder" "Extract to Folder (RustyRAR)" "`"$ExecutablePath`" extract --to-folder `"%1`""
 }
+$supKey.Dispose()
 
-Write-Host "Registered RustyRAR per-user Explorer context menus (HKCU) using $ExecutablePath"
+Write-Host "Registered RustyRAR per-user Explorer context menus & Open With (HKCU) using $ExecutablePath"

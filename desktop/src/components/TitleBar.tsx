@@ -31,6 +31,7 @@ interface TitleBarProps {
   theme: ThemeMode;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
+  updateAvailableVersion?: string | null;
 }
 
 export function TitleBar({
@@ -46,6 +47,7 @@ export function TitleBar({
   theme,
   onCycleTheme,
   onOpenSettings,
+  updateAvailableVersion,
 }: TitleBarProps) {
   const themeLabel =
     theme === "light" ? "Theme: Light" : theme === "dark" ? "Theme: Dark" : "Theme: Soft Gray";
@@ -150,6 +152,18 @@ export function TitleBar({
             {theme === "light" ? <Sun /> : theme === "dark" ? <Moon /> : <Contrast />}
           </Button>
         </SimpleTooltip>
+
+        {updateAvailableVersion ? (
+          <SimpleTooltip content={`Update available: v${updateAvailableVersion}`}>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="mr-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-[var(--rr-r-8)] border border-[var(--rr-signal-line)] bg-[var(--rr-signal-wash)] px-2 text-[11px] font-medium text-[var(--rr-signal)] transition-colors hover:bg-[var(--rr-signal-wash-hover)]"
+            >
+              Update v{updateAvailableVersion}
+            </button>
+          </SimpleTooltip>
+        ) : null}
 
         <SimpleTooltip content="Settings">
           <Button

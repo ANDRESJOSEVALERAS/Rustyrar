@@ -30,12 +30,15 @@ const FORMAT_TONES: Record<string, PaletteTone> = {
 
 export function RustyRarMark({ size = 20 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="20" height="20" rx="5" fill="var(--rr-signal)" />
-      <rect x="4.5" y="9.5" width="15" height="4.5" rx="1" fill="var(--rr-on-signal)" />
-      <rect x="9.5" y="7.5" width="5" height="8.5" rx="1.2" fill="#1b1b1b" />
-      <rect x="10.7" y="8.8" width="2.6" height="3.2" rx="0.6" fill="#fb923c" />
-    </svg>
+    <img
+      src="/icon.png"
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      className="shrink-0 object-contain select-none"
+      draggable={false}
+    />
   );
 }
 

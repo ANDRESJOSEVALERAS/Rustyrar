@@ -1,6 +1,8 @@
 mod context_menu;
+mod updater;
 
 use context_menu::ContextMenuStatus;
+use updater::UpdateInfo;
 use rustyrar_core::{
     ArchiveListing, CancelToken, CreateOptions, ExtractOptions, ExtractTarget, OperationSummary,
     PreviewContent, ProgressEvent, ProgressTracker, RustyRarError, TestSummary, create_archive,
@@ -484,6 +486,35 @@ fn set_context_menu_enabled_cmd(enabled: bool) -> Result<ContextMenuStatus, Stri
 }
 
 #[tauri::command]
+fn get_app_version_cmd() -> String {
+    updater::current_version().to_owned()
+}
+
+#[tauri::command]
+async fn check_for_update_cmd() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_for_update)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_update_cmd(
+    app: AppHandle,
+    installer_url: String,
+    installer_name: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_launch_installer(&installer_url, &installer_name)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    // Exit cleanly so the silent installer can replace the binaries in-place.
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn is_archive_file_cmd(path: String) -> bool {
     rustyrar_core::detect_format(Path::new(&path)).is_ok()
 }
@@ -614,6 +645,9 @@ pub fn run_with_action(
             list_disk_directory_cmd,
             get_context_menu_status_cmd,
             set_context_menu_enabled_cmd,
+            get_app_version_cmd,
+            check_for_update_cmd,
+            install_update_cmd,
             is_archive_file_cmd,
         ])
         .run(tauri::generate_context!())
