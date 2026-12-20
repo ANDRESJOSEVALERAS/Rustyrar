@@ -6,6 +6,12 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+# Embed ../dist assets by default so standalone `cargo build --release` works without Vite dev server.
+# Pass `--no-default-features` when running against `npm run dev` (http://localhost:1420).
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
