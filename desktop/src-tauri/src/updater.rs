@@ -48,9 +48,10 @@ fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(windows)]
 pub fn check_for_update() -> Result<UpdateInfo, String> {
     let ps_script = format!(
-        "$ProgressPreference='SilentlyContinue'; \
-         $r=Invoke-RestMethod -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR'}} -TimeoutSec 12; \
-         $r | ConvertTo-Json -Depth 6 -Compress"
+        "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); \
+         $ProgressPreference='SilentlyContinue'; \
+         $r=Invoke-WebRequest -Uri '{REPO_API_LATEST}' -Headers @{{'User-Agent'='RustyRAR';'Accept'='application/vnd.github+json'}} -UseBasicParsing -TimeoutSec 12; \
+         [Console]::Out.Write($r.Content)"
     );
 
     let out = Command::new("powershell.exe")
@@ -64,9 +65,10 @@ pub fn check_for_update() -> Result<UpdateInfo, String> {
         return Err(format!("update check failed: {}", stderr.trim()));
     }
 
-    let body = String::from_utf8_lossy(&out.stdout);
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let trimmed = raw.trim().trim_start_matches('\u{feff}');
     let json: serde_json::Value =
-        serde_json::from_str(body.trim()).map_err(|e| format!("invalid release metadata: {e}"))?;
+        serde_json::from_str(trimmed).map_err(|e| format!("invalid release metadata: {e}"))?;
 
     let tag = json["tag_name"]
         .as_str()

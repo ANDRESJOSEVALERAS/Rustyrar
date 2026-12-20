@@ -33,14 +33,17 @@ import {
   onJobFinished,
   onJobProgress,
   onWindowFileDrop,
+  openFolderInExplorer,
   pickArchiveToOpen,
   prepareDragOut,
   previewArchiveEntry,
   setContextMenuEnabled,
   setJobPaused,
+  setWindowMode,
   startCreate,
   startExtract,
   startTest,
+  windowControls,
 } from "@/lib/tauri";
 import { basename, dirname, formatBytes, stripArchiveExtension } from "@/lib/format";
 import type {
@@ -120,6 +123,8 @@ export function App() {
   // Job / Operation Center state
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [activeJobMeta, setActiveJobMeta] = useState<ActiveJobMeta | null>(null);
+  const [lastJobMeta, setLastJobMeta] = useState<ActiveJobMeta | null>(null);
+  const [standaloneMode, setStandaloneMode] = useState(false);
   const [jobInBackground, setJobInBackground] = useState(false);
   const [jobProgress, setJobProgress] = useState<ProgressEvent | null>(null);
   const [lastOutcome, setLastOutcome] = useState<JobFinishedPayload | null>(null);
@@ -143,7 +148,7 @@ export function App() {
     enabled: false,
     executable: null,
   });
-  const [appVersion, setAppVersion] = useState("0.3.0");
+  const [appVersion, setAppVersion] = useState("0.3.1");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -256,7 +261,10 @@ export function App() {
 
       const fUnlisten = await onJobFinished((payload) => {
         setActiveJobId(null);
-        setActiveJobMeta(null);
+        setActiveJobMeta((prev) => {
+          if (prev) setLastJobMeta(prev);
+          return null;
+        });
         setJobInBackground(false);
         setJobProgress(null);
         setLastOutcome(payload);
@@ -325,6 +333,7 @@ export function App() {
           .catch(() => {});
 
         if (startupAction) {
+          setStandaloneMode(true);
           if (startupAction.kind === "extractHere" || startupAction.kind === "extractToFolder") {
             const archivePath = startupAction.archivePath;
             activeArchiveRef.current = archivePath;
@@ -338,12 +347,14 @@ export function App() {
               startupAction.kind === "extractHere"
                 ? parent
                 : `${parent}\\${stripArchiveExtension(basename(archivePath))}`;
-            setJobInBackground(false);
-            setActiveJobMeta({
+            const meta: ActiveJobMeta = {
               operation: "extract",
               sourcePath: archivePath,
               destinationLabel: destLabel,
-            });
+            };
+            setJobInBackground(false);
+            setActiveJobMeta(meta);
+            setLastJobMeta(meta);
             const jobId = await startExtract({
               archivePath,
               target,
@@ -358,12 +369,14 @@ export function App() {
               void openDiskFolder(parent);
             }
             pendingActionRef.current = "open_created";
-            setJobInBackground(false);
-            setActiveJobMeta({
+            const meta: ActiveJobMeta = {
               operation: "create",
               sourcePath: startupAction.outputPath,
               destinationLabel: `${startupAction.inputs.length} item(s)`,
-            });
+            };
+            setJobInBackground(false);
+            setActiveJobMeta(meta);
+            setLastJobMeta(meta);
             const jobId = await startCreate({
               inputs: startupAction.inputs,
               outputPath: startupAction.outputPath,
@@ -747,6 +760,58 @@ export function App() {
   }, [listing, visibleArchiveRows, visibleDiskItems, selectedPaths]);
 
   const canUp = listing ? archiveSubPath.length > 0 : Boolean(diskPath && dirname(diskPath) !== diskPath);
+
+  if (standaloneMode) {
+    return (
+      <TooltipProvider>
+        <OperationCenter
+          standalone
+          activeJobId={activeJobId}
+          jobMeta={activeJobMeta ?? lastJobMeta}
+          progress={jobProgress}
+          lastOutcome={lastOutcome}
+          inBackground={false}
+          onToggleBackground={() => void windowControls.minimize()}
+          onTogglePause={(id, paused) => {
+            void setJobPaused(id, paused);
+          }}
+          onCancel={(id) => {
+            void cancelJob(id);
+          }}
+          onDismissOutcome={() => setLastOutcome(null)}
+          onMinimizeWindow={() => void windowControls.minimize()}
+          onCloseWindow={() => void windowControls.close()}
+          onOpenFolder={(p) => {
+            const targetDir = p.toLowerCase().endsWith(".zip") ? dirname(p) : p;
+            void openFolderInExplorer(targetDir);
+          }}
+          onOpenFullApp={() => {
+            setStandaloneMode(false);
+            void setWindowMode(false);
+          }}
+        />
+        <PasswordDialog
+          open={passwordPromptOpen}
+          archiveName={pendingPasswordTarget ? basename(pendingPasswordTarget.path) : "archive"}
+          errorMessage={passwordPromptErr}
+          onOpenChange={setPasswordPromptOpen}
+          onSubmit={async (pw) => {
+            setPasswordPromptOpen(false);
+            if (!pendingPasswordTarget) return;
+            const targetArchive = pendingPasswordTarget.path;
+            const action = pendingPasswordTarget.action;
+            if (action === "extract_folder") {
+              void runExtract({ mode: "to_folder" }, true, pw, undefined, targetArchive);
+            } else if (action === "extract_here") {
+              void runExtract({ mode: "here" }, true, pw, undefined, targetArchive);
+            } else {
+              await openArchive(targetArchive, pw);
+            }
+          }}
+        />
+      </TooltipProvider>
+    );
+  }
 
   return (
     <TooltipProvider>

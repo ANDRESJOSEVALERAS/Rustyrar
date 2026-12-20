@@ -1,46 +1,133 @@
-# RustyRAR
+<p align="center"><img src=".github/assets/logo.png" width="104" alt="RustyRAR logo"></p>
 
-Fast, lightweight, ad-free desktop file archiver and compression utility built in Rust with Tauri v2, React, TypeScript, Tailwind CSS, and GSAP, styled after [Arke](https://github.com/Koimsurai/Arke.git).
+<h1 align="center">RustyRAR</h1>
 
-## Features
-- **Formats:**
-  - **Extract & Browse:** `.zip`, `.rar`, `.7z`, `.tar`, `.tar.gz` / `.tgz`, `.tar.zst` / `.tzst`, `.gz`, `.zst`
-  - **Create:** `.zip`, `.7z`, `.tar.gz`, `.zst`, `.tar.zst`, `.tar`, `.gz`
-- **Compression Levels:** Store, Fast, Normal, Maximum
-- **Encryption:** AES-256 encryption for `.zip` and `.7z`, plus password prompts for encrypted `.zip`, `.7z`, and `.rar` archives
-- **Multi-threading:** Parallel file scanning, Rayon worker pools for `.zip` creation/extraction, and native multi-threaded Zstandard encoding
-- **Security:** Strict Zip-Slip path sanitization (`..`, drive letters, UNC paths, NUL bytes, Windows reserved device names, symlink containment checks)
-- **Desktop UI (Arke-inspired):**
-  - Fluent Light, Near-Black Dark, and Soft Gray themes with Rust Signal `#c2410c` / `#fb923c` accent
-  - Archive Browser with folder hierarchy, packed sizes, compression ratio bars, and Quick Look Preview Pane (code/text, images, binary hex dump)
-  - Drag-and-drop into window to open or compress, plus native OS drag-out to extract selected entries
-  - Live floating Operation Center with current file, elapsed timer, MB/s speed, and instant **Cancel**
-  - Safe per-user HKCU Windows Explorer context menu integration ("Compress with RustyRAR" / "Extract Here" / "Extract to Folder")
+<p align="center"><b>A fast, memory-safe archive manager for Windows.</b><br>
+Written in Rust with Tauri v2, zero ads, one small installer.</p>
 
-## Workspace Layout
-- `crates/rustyrar-core` — Standalone Rust archive & security core library
-- `crates/rustyrar-cli` — Standalone `rustyrar` CLI tool
-- `desktop` — Tauri v2 + React + TypeScript + Tailwind + shadcn/ui + GSAP desktop application
-- `design-system/rustyrar` & `docs/brand-guidelines.md` — Design tokens and brand spec
-- `scripts/install-context-menu.ps1` & `scripts/uninstall-context-menu.ps1` — Reversible HKCU shell menu scripts
+<p align="center">
+  <a href="https://github.com/Sujalx77/Rustyrar/releases/latest"><img src="https://img.shields.io/github/v/release/Sujalx77/Rustyrar?label=version&color=c2410c" alt="Latest release"></a>
+  <a href="https://github.com/Sujalx77/Rustyrar/stargazers"><img src="https://img.shields.io/github/stars/Sujalx77/Rustyrar?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-c2410c" alt="Built with Rust and Tauri v2">
+  <img src="https://img.shields.io/badge/license-MIT-c2410c" alt="MIT license">
+</p>
 
-## CLI Usage
+<p align="center">
+  <img src=".github/assets/hero.png" alt="RustyRAR browsing a ZIP archive with compression ratios, archive scope filters, and action toolbar">
+</p>
+
+<div align="center">
+
+### Download
+
+| | Windows x64 |
+| --- | --- |
+| **Installer (Recommended)** | [RustyRAR-v0.3.1-windows-x64-setup.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64-setup.exe) |
+| **Portable Bundle** | [RustyRAR-v0.3.1-windows-x64.zip](https://github.com/Sujalx77/Rustyrar/releases/latest/download/RustyRAR-v0.3.1-windows-x64.zip) |
+| **GUI Binary Only** | [rustyrar-desktop.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/rustyrar-desktop.exe) |
+| **CLI Binary Only** | [rustyrar.exe](https://github.com/Sujalx77/Rustyrar/releases/latest/download/rustyrar.exe) |
+
+[All releases](https://github.com/Sujalx77/Rustyrar/releases) · [SHA-256 checksums](https://github.com/Sujalx77/Rustyrar/releases/latest/download/SHA256SUMS.txt)
+
+</div>
+
+> [!IMPORTANT]
+> RustyRAR is published only here on [GitHub Releases](https://github.com/Sujalx77/Rustyrar/releases). The installer runs per-user without requiring administrator privileges, adds Start Menu shortcuts, registers **"Open with RustyRAR"** in Windows Explorer, and supports **in-app one-click updates**.
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>8+</h3>archive formats<br><sub>ZIP, RAR, 7Z, TAR, GZ, ZST</sub></td>
+    <td align="center" width="25%"><h3>1 MB</h3>buffered ZIP I/O<br><sub>+ Rayon &amp; multi-threaded Zstd</sub></td>
+    <td align="center" width="25%"><h3>AES-256</h3>encrypted archives<br><sub>create &amp; extract safely</sub></td>
+    <td align="center" width="25%"><h3>0</h3>ads, popups, or telemetry<br><sub>free and open source</sub></td>
+  </tr>
+</table>
+
+## Standalone Extraction Box
+
+Right-click any archive in Windows Explorer and choose **Extract Here**, **Extract to Folder**, or **Compress with RustyRAR** to launch a compact, WinRAR-style progress box without opening the full window — complete with **Elapsed time**, **Time left (ETA)**, live **Speed**, **Background**, **Pause / Resume**, and **Cancel**.
+
+<p align="center">
+  <img src=".github/assets/extract-box.png" width="44%" alt="RustyRAR standalone compact extraction progress window">
+  &nbsp;&nbsp;
+  <img src=".github/assets/extract-done.png" width="44%" alt="RustyRAR standalone extraction completed window">
+</p>
+
+## Why RustyRAR
+
+- **Clean, non-freezing UI.** Compression, extraction, previews, and integrity checks run off the UI thread with instant **Pause / Resume** and cooperative **Cancel**.
+- **Built-in one-click updates.** RustyRAR checks GitHub Releases silently on startup, notifies you in the title bar when a new version is available, and updates itself in-place from **Settings -> Updates**.
+- **Supported archives only.** The disk browser hides unrelated files (images, videos, etc.) so folders stay focused on archives you can open and extract.
+- **Quick Look preview.** Inspect text, source code, images, or binary hex dumps right inside an archive before extracting.
+- **Drag and drop both ways.** Drop archives to open them, drop files/folders to compress them, or drag selected archive entries straight out to Windows Explorer.
+- **Zip-Slip protection.** Every extracted path is strictly sanitized against `..`, drive letters, UNC paths, NUL bytes, Windows reserved device names, and escaping symlinks.
+- **Native Windows shell integration.** Reversible per-user (HKCU) right-click menu entries (**Open with RustyRAR**, **Extract Here**, **Extract to Folder**, **Compress with RustyRAR**) plus registration inside Windows' native **Open with...** dialog.
+
+## Supported Formats
+
+| Format | Browse & Preview | Extract | Create | AES-256 Encryption |
+| --- | :---: | :---: | :---: | :---: |
+| `.zip` | Yes | Yes | Yes | Create & Extract |
+| `.7z` | Yes | Yes | Yes | Create & Extract |
+| `.rar` | Yes | Yes | Extract-only* | Extract |
+| `.tar` | Yes | Yes | Yes | - |
+| `.tar.gz` / `.tgz` | Yes | Yes | Yes | - |
+| `.tar.zst` / `.tzst` | Yes | Yes | Yes | - |
+| `.gz` | Yes | Yes | Yes | - |
+| `.zst` | Yes | Yes | Yes | - |
+
+<sub>*RAR creation uses a proprietary format; use `.7z` or `.zip` when creating archives.</sub>
+
+## Desktop vs CLI
+
+Both executables share the same Rust engine (`rustyrar-core`):
+
+- **`rustyrar-desktop.exe`** — Visual desktop explorer, preview pane, drag-and-drop, standalone extraction box, themes (Light / Dark / Soft Gray), and built-in updater.
+- **`rustyrar.exe`** — Fast, zero-dependency terminal CLI for scripts and automation.
+
 ```powershell
-cargo run -p rustyrar-cli -- list bundle.zip
-cargo run -p rustyrar-cli -- create output.zip ./folder --level maximum --password "secret"
-cargo run -p rustyrar-cli -- extract bundle.7z --to-folder
-cargo run -p rustyrar-cli -- extract bundle.rar --here
-cargo run -p rustyrar-cli -- test bundle.zip
+rustyrar.exe list bundle.zip
+rustyrar.exe create backup.zip .\folder --level maximum --password "secret"
+rustyrar.exe extract bundle.7z --to-folder
+rustyrar.exe extract bundle.rar --here
+rustyrar.exe test bundle.zip
 ```
 
-## Desktop Development
+## Workspace Layout
+
+```text
+crates/rustyrar-core   Standalone Rust archive, encryption & security engine
+crates/rustyrar-cli    Standalone command-line tool (rustyrar.exe)
+desktop/               Tauri v2 + React + TypeScript + Tailwind + shadcn/ui + GSAP GUI
+scripts/               NSIS Windows installer & HKCU context menu scripts
+design-system/         Color, spacing, and typography tokens
+docs/                  Brand guidelines
+```
+
+## Building from Source
+
+Requires Windows 10/11, Rust (stable), Node.js, and optionally NSIS 3.x for the installer:
+
 ```powershell
 cd desktop
 npm install
 npm run build
 cd ..
 cargo test --workspace
+cargo build --release -p rustyrar-cli -p rustyrar-desktop
+makensis scripts\installer.nsi
 ```
 
-## Author
-- **Sujalx7** — [github.com/Sujalx77](https://github.com/Sujalx77)
+## Privacy
+
+RustyRAR runs 100% offline with zero accounts, analytics, or telemetry. It connects online only to check `github.com/Sujalx77/Rustyrar/releases/latest` for updates (and to download the official installer when you click **Update now**).
+
+## Acknowledgements
+
+UI structure, spacing rhythm, and surface tokens are inspired by [Arke](https://github.com/Koimsurai/Arke). Built with Rust, Tauri v2, React, Tailwind CSS, shadcn/ui, GSAP, `zip`, `flate2`, `tar`, `sevenz-rust`, `zstd`, `unrar`, and `rayon`.
+
+## Author & License
+
+- **Author:** [Sujalx7](https://github.com/Sujalx77)
+- **License:** MIT

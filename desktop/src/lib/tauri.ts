@@ -114,7 +114,7 @@ export async function setContextMenuEnabled(enabled: boolean): Promise<ContextMe
 }
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return "0.3.0";
+  if (!isTauriRuntime()) return "0.3.1";
   return invoke<string>("get_app_version_cmd");
 }
 
@@ -124,6 +124,16 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
 
 export async function installUpdate(installerUrl: string, installerName: string): Promise<void> {
   return invoke<void>("install_update_cmd", { installerUrl, installerName });
+}
+
+export async function setWindowMode(compact: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("set_window_mode_cmd", { compact });
+}
+
+export async function openFolderInExplorer(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("open_folder_cmd", { path });
 }
 
 export async function isArchiveFile(path: string): Promise<boolean> {

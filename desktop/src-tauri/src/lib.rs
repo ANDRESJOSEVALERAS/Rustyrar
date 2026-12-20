@@ -515,6 +515,39 @@ async fn install_update_cmd(
 }
 
 #[tauri::command]
+fn set_window_mode_cmd(app: AppHandle, compact: bool) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_owned())?;
+    if compact {
+        let _ = win.set_min_size(Some(tauri::LogicalSize::new(420.0, 290.0)));
+        let _ = win.set_size(tauri::LogicalSize::new(468.0, 356.0));
+    } else {
+        let _ = win.set_min_size(Some(tauri::LogicalSize::new(900.0, 580.0)));
+        let _ = win.set_size(tauri::LogicalSize::new(1240.0, 800.0));
+    }
+    let _ = win.center();
+    Ok(())
+}
+
+#[tauri::command]
+fn open_folder_cmd(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("failed to open folder: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("not supported on this OS".to_owned())
+    }
+}
+
+#[tauri::command]
 fn is_archive_file_cmd(path: String) -> bool {
     rustyrar_core::detect_format(Path::new(&path)).is_ok()
 }
@@ -620,6 +653,7 @@ pub fn run_with_action(
         configure_webview2_fallback();
     }
 
+    let start_compact = startup_action.is_some();
     let state = AppState {
         startup_archive: Mutex::new(startup_archive),
         startup_action: Mutex::new(startup_action),
@@ -630,6 +664,16 @@ pub fn run_with_action(
         .manage(state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
+        .setup(move |app| {
+            if start_compact {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_min_size(Some(tauri::LogicalSize::new(420.0, 290.0)));
+                    let _ = win.set_size(tauri::LogicalSize::new(468.0, 356.0));
+                    let _ = win.center();
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_startup_archive,
             get_startup_action,
@@ -648,6 +692,8 @@ pub fn run_with_action(
             get_app_version_cmd,
             check_for_update_cmd,
             install_update_cmd,
+            set_window_mode_cmd,
+            open_folder_cmd,
             is_archive_file_cmd,
         ])
         .run(tauri::generate_context!())
