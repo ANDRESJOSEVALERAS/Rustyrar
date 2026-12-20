@@ -6,20 +6,23 @@ use std::time::{Duration, Instant};
 
 use crate::RustyRarError;
 
-/// Cooperative cancellation token shared across rayon worker threads and Tauri commands.
+/// Cooperative cancellation and pause token shared across worker threads and Tauri commands.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
 }
 
 impl CancelToken {
     pub fn new() -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn cancel(&self) {
+        self.paused.store(false, Ordering::SeqCst);
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
@@ -27,11 +30,41 @@ impl CancelToken {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    pub fn check(&self) -> Result<(), RustyRarError> {
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    pub fn wait_if_paused(&self) -> Result<(), RustyRarError> {
+        while self.is_paused() {
+            if self.is_cancelled() {
+                return Err(RustyRarError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        }
         if self.is_cancelled() {
             Err(RustyRarError::Cancelled)
         } else {
             Ok(())
+        }
+    }
+
+    pub fn check(&self) -> Result<(), RustyRarError> {
+        if self.is_cancelled() {
+            Err(RustyRarError::Cancelled)
+        } else {
+            self.wait_if_paused()
         }
     }
 }
@@ -47,8 +80,10 @@ pub struct ProgressEvent {
     pub bytes_done: u64,
     pub bytes_total: u64,
     pub elapsed_ms: u64,
+    pub eta_ms: Option<u64>,
     pub speed_mb_s: f64,
     pub percent: f64,
+    pub paused: bool,
 }
 
 /// Thread-safe progress tracker with throttled callback emission.
@@ -60,6 +95,7 @@ pub struct ProgressTracker {
     bytes_done: AtomicU64,
     bytes_total: AtomicU64,
     last_emit_ms: AtomicU64,
+    paused: AtomicBool,
     current_file: std::sync::Mutex<String>,
     callback: Arc<dyn Fn(ProgressEvent) + Send + Sync>,
 }
@@ -79,9 +115,15 @@ impl ProgressTracker {
             bytes_done: AtomicU64::new(0),
             bytes_total: AtomicU64::new(bytes_total),
             last_emit_ms: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
             current_file: std::sync::Mutex::new(String::new()),
             callback: Arc::new(callback),
         }
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
+        self.maybe_emit(true);
     }
 
     pub fn noop(operation: impl Into<String>) -> Self {
@@ -134,6 +176,14 @@ impl ProgressTracker {
         } else {
             0.0
         };
+        let paused = self.paused.load(Ordering::Relaxed);
+        let eta_ms = if bytes_total > bytes_done && speed_mb_s > 0.01 {
+            let remaining = (bytes_total - bytes_done) as f64;
+            let bytes_per_sec = speed_mb_s * 1024.0 * 1024.0;
+            Some(((remaining / bytes_per_sec) * 1000.0).round() as u64)
+        } else {
+            None
+        };
         let current_file = self
             .current_file
             .lock()
@@ -148,8 +198,10 @@ impl ProgressTracker {
             bytes_done,
             bytes_total,
             elapsed_ms,
+            eta_ms,
             speed_mb_s,
             percent,
+            paused,
         }
     }
 
@@ -195,9 +247,9 @@ impl<'a, R> TrackedReader<'a, R> {
 
 impl<R: Read> Read for TrackedReader<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.cancel.is_cancelled() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "operation cancelled"));
-        }
+        self.cancel
+            .wait_if_paused()
+            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "operation cancelled"))?;
         let n = self.inner.read(buf)?;
         if n > 0 {
             self.tracker.inc_bytes(n as u64);
@@ -229,9 +281,9 @@ impl<'a, W> TrackedWriter<'a, W> {
 
 impl<W: Write> Write for TrackedWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.cancel.is_cancelled() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "operation cancelled"));
-        }
+        self.cancel
+            .wait_if_paused()
+            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "operation cancelled"))?;
         let n = self.inner.write(buf)?;
         if n > 0 {
             self.tracker.inc_bytes(n as u64);

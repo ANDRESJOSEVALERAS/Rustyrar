@@ -70,9 +70,16 @@ export interface ProgressEvent {
   bytesDone: number;
   bytesTotal: number;
   elapsedMs: number;
+  etaMs: number | null;
   speedMbS: number;
   percent: number;
+  paused: boolean;
 }
+
+export type StartupAction =
+  | { kind: "extractHere"; archivePath: string }
+  | { kind: "extractToFolder"; archivePath: string }
+  | { kind: "createZip"; outputPath: string; inputs: string[] };
 
 export interface OperationSummary {
   outputPath: string;

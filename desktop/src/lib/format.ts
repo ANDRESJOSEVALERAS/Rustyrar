@@ -26,6 +26,17 @@ export function formatElapsed(ms: number): string {
   return `${secs}.${tenths}s`;
 }
 
+export function formatDurationHms(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return "--:--:--";
+  }
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export function formatSpeed(mbPerSec: number): string {
   if (!Number.isFinite(mbPerSec) || mbPerSec <= 0) return "0.0 MB/s";
   return `${mbPerSec.toFixed(1)} MB/s`;

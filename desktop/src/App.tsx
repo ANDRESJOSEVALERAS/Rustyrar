@@ -10,7 +10,7 @@ import {
   type SortField,
 } from "@/components/ArchiveTable";
 import { PreviewPane } from "@/components/PreviewPane";
-import { OperationCenter } from "@/components/OperationCenter";
+import { OperationCenter, type ActiveJobMeta } from "@/components/OperationCenter";
 import {
   CreateArchiveDialog,
   ExtractDialog,
@@ -21,6 +21,7 @@ import {
   cancelJob,
   getContextMenuStatus,
   getQuickPlaces,
+  getStartupAction,
   getStartupArchive,
   isArchiveFile,
   listArchive,
@@ -33,11 +34,12 @@ import {
   prepareDragOut,
   previewArchiveEntry,
   setContextMenuEnabled,
+  setJobPaused,
   startCreate,
   startExtract,
   startTest,
 } from "@/lib/tauri";
-import { basename, dirname, formatBytes } from "@/lib/format";
+import { basename, dirname, formatBytes, stripArchiveExtension } from "@/lib/format";
 import type {
   ArchiveEntry,
   ArchiveListing,
@@ -113,9 +115,13 @@ export function App() {
 
   // Job / Operation Center state
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
+  const [activeJobMeta, setActiveJobMeta] = useState<ActiveJobMeta | null>(null);
+  const [jobInBackground, setJobInBackground] = useState(false);
   const [jobProgress, setJobProgress] = useState<ProgressEvent | null>(null);
   const [lastOutcome, setLastOutcome] = useState<JobFinishedPayload | null>(null);
-  const [pendingActionAfterFinish, setPendingActionAfterFinish] = useState<string | null>(null);
+  const pendingActionRef = useRef<string | null>(null);
+  const startupStartedRef = useRef(false);
+  const activeArchiveRef = useRef<string | null>(null);
 
   // Dialogs
   const [createOpen, setCreateOpen] = useState(false);
@@ -224,40 +230,34 @@ export function App() {
 
   // Startup initialization + Tauri event listeners
   useEffect(() => {
+    let disposed = false;
     let unlistenProgress: (() => void) | null = null;
     let unlistenFinished: (() => void) | null = null;
     let unlistenDrop: (() => void) | null = null;
 
     (async () => {
-      const [places, startup, ctx] = await Promise.all([
-        getQuickPlaces(),
-        getStartupArchive(),
-        getContextMenuStatus(),
-      ]);
-      setQuickPlaces(places);
-      setContextMenuStatus(ctx);
-
-      if (startup) {
-        await openArchive(startup);
-      } else if (places.length > 0) {
-        const downloads = places.find((p) => p.id === "downloads") ?? places[0];
-        await openDiskFolder(downloads.path);
-      }
-
-      unlistenProgress = await onJobProgress((payload) => {
+      const pUnlisten = await onJobProgress((payload) => {
         setJobProgress(payload.progress);
       });
+      if (disposed) {
+        pUnlisten();
+        return;
+      }
+      unlistenProgress = pUnlisten;
 
-      unlistenFinished = await onJobFinished((payload) => {
+      const fUnlisten = await onJobFinished((payload) => {
         setActiveJobId(null);
+        setActiveJobMeta(null);
+        setJobInBackground(false);
         setJobProgress(null);
         setLastOutcome(payload);
-        if (payload.ok && payload.summary && pendingActionAfterFinish === "open_created") {
-          setPendingActionAfterFinish(null);
+        if (payload.ok && payload.summary && pendingActionRef.current === "open_created") {
+          pendingActionRef.current = null;
           openArchive(payload.summary.outputPath);
         } else if (!payload.ok && (payload.errorCode === "password_required" || payload.errorCode === "invalid_password")) {
-          if (listing) {
-            setPendingPasswordTarget({ path: listing.archivePath, action: "extract_folder" });
+          const pwArchive = activeArchiveRef.current;
+          if (pwArchive) {
+            setPendingPasswordTarget({ path: pwArchive, action: "extract_folder" });
             setPasswordPromptErr(
               payload.errorCode === "invalid_password" ? "Incorrect password." : null,
             );
@@ -265,8 +265,13 @@ export function App() {
           }
         }
       });
+      if (disposed) {
+        fUnlisten();
+        return;
+      }
+      unlistenFinished = fUnlisten;
 
-      unlistenDrop = await onWindowFileDrop(async (paths, type) => {
+      const dUnlisten = await onWindowFileDrop(async (paths, type) => {
         if (type === "enter" || type === "over") {
           setDropHover(true);
           return;
@@ -281,9 +286,90 @@ export function App() {
           setCreateOpen(true);
         }
       });
+      if (disposed) {
+        dUnlisten();
+        return;
+      }
+      unlistenDrop = dUnlisten;
+
+      if (startupStartedRef.current) return;
+      startupStartedRef.current = true;
+
+      try {
+        const [places, startup, startupAction, ctx] = await Promise.all([
+          getQuickPlaces(),
+          getStartupArchive(),
+          getStartupAction(),
+          getContextMenuStatus(),
+        ]);
+        if (disposed) return;
+        setQuickPlaces(places);
+        setContextMenuStatus(ctx);
+
+        if (startupAction) {
+          if (startupAction.kind === "extractHere" || startupAction.kind === "extractToFolder") {
+            const archivePath = startupAction.archivePath;
+            activeArchiveRef.current = archivePath;
+            const parent = dirname(archivePath);
+            if (parent) {
+              void openDiskFolder(parent);
+            }
+            const target: ExtractTarget =
+              startupAction.kind === "extractHere" ? { mode: "here" } : { mode: "to_folder" };
+            const destLabel =
+              startupAction.kind === "extractHere"
+                ? parent
+                : `${parent}\\${stripArchiveExtension(basename(archivePath))}`;
+            setJobInBackground(false);
+            setActiveJobMeta({
+              operation: "extract",
+              sourcePath: archivePath,
+              destinationLabel: destLabel,
+            });
+            const jobId = await startExtract({
+              archivePath,
+              target,
+              password: null,
+              selectedEntries: [],
+              overwrite: true,
+            });
+            setActiveJobId(jobId);
+          } else if (startupAction.kind === "createZip") {
+            const parent = dirname(startupAction.outputPath);
+            if (parent) {
+              void openDiskFolder(parent);
+            }
+            pendingActionRef.current = "open_created";
+            setJobInBackground(false);
+            setActiveJobMeta({
+              operation: "create",
+              sourcePath: startupAction.outputPath,
+              destinationLabel: `${startupAction.inputs.length} item(s)`,
+            });
+            const jobId = await startCreate({
+              inputs: startupAction.inputs,
+              outputPath: startupAction.outputPath,
+              format: "zip",
+              level: "normal",
+              password: null,
+              threads: 0,
+            });
+            setActiveJobId(jobId);
+          }
+        } else if (startup) {
+          await openArchive(startup);
+        } else if (places.length > 0) {
+          const downloads = places.find((p) => p.id === "downloads") ?? places[0];
+          await openDiskFolder(downloads.path);
+        }
+      } catch (err) {
+        setActiveJobMeta(null);
+        setBannerError(String((err as { message?: string })?.message ?? err));
+      }
     })();
 
     return () => {
+      disposed = true;
       unlistenProgress?.();
       unlistenFinished?.();
       unlistenDrop?.();
@@ -472,14 +558,30 @@ export function App() {
     overwrite = true,
     overridePassword: string | null = archivePassword,
     specificEntries?: string[],
+    archivePathOverride?: string,
   ) => {
-    if (!listing) return;
+    const archivePath = archivePathOverride ?? listing?.archivePath;
+    if (!archivePath) return;
     setLastOutcome(null);
     setBannerError(null);
     try {
       const selected = specificEntries ?? Array.from(selectedPaths);
+      const parent = dirname(archivePath);
+      const destinationLabel =
+        target.mode === "custom"
+          ? target.path
+          : target.mode === "here"
+            ? parent
+            : `${parent}\\${stripArchiveExtension(basename(archivePath))}`;
+      activeArchiveRef.current = archivePath;
+      setJobInBackground(false);
+      setActiveJobMeta({
+        operation: "extract",
+        sourcePath: archivePath,
+        destinationLabel,
+      });
       const jobId = await startExtract({
-        archivePath: listing.archivePath,
+        archivePath,
         target,
         password: overridePassword,
         selectedEntries: selected,
@@ -487,6 +589,7 @@ export function App() {
       });
       setActiveJobId(jobId);
     } catch (err) {
+      setActiveJobMeta(null);
       setBannerError(String((err as { message?: string })?.message ?? err));
     }
   };
@@ -496,9 +599,17 @@ export function App() {
     setLastOutcome(null);
     setBannerError(null);
     try {
+      activeArchiveRef.current = listing.archivePath;
+      setJobInBackground(false);
+      setActiveJobMeta({
+        operation: "test",
+        sourcePath: listing.archivePath,
+        destinationLabel: "CRC & integrity verification",
+      });
       const jobId = await startTest(listing.archivePath, archivePassword);
       setActiveJobId(jobId);
     } catch (err) {
+      setActiveJobMeta(null);
       setBannerError(String((err as { message?: string })?.message ?? err));
     }
   };
@@ -827,9 +938,17 @@ export function App() {
 
         <OperationCenter
           activeJobId={activeJobId}
+          jobMeta={activeJobMeta}
           progress={jobProgress}
           lastOutcome={lastOutcome}
-          onCancel={(id) => cancelJob(id)}
+          inBackground={jobInBackground}
+          onToggleBackground={() => setJobInBackground((b) => !b)}
+          onTogglePause={(id, paused) => {
+            void setJobPaused(id, paused);
+          }}
+          onCancel={(id) => {
+            void cancelJob(id);
+          }}
           onDismissOutcome={() => setLastOutcome(null)}
         />
 
@@ -841,11 +960,18 @@ export function App() {
             setLastOutcome(null);
             setBannerError(null);
             try {
-              setPendingActionAfterFinish("open_created");
+              pendingActionRef.current = "open_created";
+              setJobInBackground(false);
+              setActiveJobMeta({
+                operation: "create",
+                sourcePath: opts.outputPath,
+                destinationLabel: `${opts.inputs.length} item(s) · ${opts.format.toUpperCase()}`,
+              });
               const jobId = await startCreate(opts);
               setActiveJobId(jobId);
             } catch (err) {
-              setPendingActionAfterFinish(null);
+              pendingActionRef.current = null;
+              setActiveJobMeta(null);
               setBannerError(String((err as { message?: string })?.message ?? err));
             }
           }}
@@ -869,9 +995,13 @@ export function App() {
           onSubmit={async (pw) => {
             setPasswordPromptOpen(false);
             if (!pendingPasswordTarget) return;
-            await openArchive(pendingPasswordTarget.path, pw);
-            if (pendingPasswordTarget.action === "extract_folder") {
-              runExtract({ mode: "to_folder" }, true, pw);
+            const targetArchive = pendingPasswordTarget.path;
+            const action = pendingPasswordTarget.action;
+            await openArchive(targetArchive, pw);
+            if (action === "extract_folder") {
+              void runExtract({ mode: "to_folder" }, true, pw, undefined, targetArchive);
+            } else if (action === "extract_here") {
+              void runExtract({ mode: "here" }, true, pw, undefined, targetArchive);
             }
           }}
         />

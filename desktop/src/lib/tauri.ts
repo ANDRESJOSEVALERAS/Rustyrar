@@ -13,6 +13,7 @@ import type {
   JobProgressPayload,
   PreviewContent,
   QuickPlace,
+  StartupAction,
 } from "@/types/archive";
 
 export function isTauriRuntime(): boolean {
@@ -22,6 +23,11 @@ export function isTauriRuntime(): boolean {
 export async function getStartupArchive(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke<string | null>("get_startup_archive");
+}
+
+export async function getStartupAction(): Promise<StartupAction | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<StartupAction | null>("get_startup_action");
 }
 
 export async function listArchive(path: string, password?: string | null): Promise<ArchiveListing> {
@@ -60,6 +66,10 @@ export async function startTest(archivePath: string, password?: string | null): 
 
 export async function cancelJob(jobId: number): Promise<boolean> {
   return invoke<boolean>("cancel_job_cmd", { jobId });
+}
+
+export async function setJobPaused(jobId: number, paused: boolean): Promise<boolean> {
+  return invoke<boolean>("set_job_paused_cmd", { jobId, paused });
 }
 
 export async function prepareDragOut(

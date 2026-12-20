@@ -295,3 +295,25 @@ fn cooperative_cancel_aborts_cleanly() {
     );
     assert!(matches!(res, Err(RustyRarError::Cancelled)));
 }
+
+#[test]
+fn pause_resume_and_eta_snapshot_work() {
+    let cancel = CancelToken::new();
+    let tracker = ProgressTracker::new("extract", 2, 1024 * 1024 * 10, |_| {});
+    tracker.inc_bytes(1024 * 1024 * 2);
+    let snap_active = tracker.snapshot();
+    assert!(!snap_active.paused);
+
+    cancel.pause();
+    tracker.set_paused(true);
+    assert!(cancel.is_paused());
+    assert!(tracker.snapshot().paused);
+
+    let c2 = cancel.clone();
+    let h = std::thread::spawn(move || c2.wait_if_paused());
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    cancel.resume();
+    tracker.set_paused(false);
+    assert!(h.join().unwrap().is_ok());
+    assert!(!tracker.snapshot().paused);
+}

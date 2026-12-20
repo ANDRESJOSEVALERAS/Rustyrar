@@ -268,7 +268,7 @@ pub fn extract_zip(
                 .map_err(map_zip_decrypt_error)?;
             (e.name()?.into_owned(), e.is_dir(), e.size())
         } else {
-            basic.expect("entry metadata present")
+            basic.ok_or_else(|| RustyRarError::InvalidInput("missing zip entry metadata".to_owned()))?
         };
 
         let norm = normalize_archive_entry_path(&raw_name)?;

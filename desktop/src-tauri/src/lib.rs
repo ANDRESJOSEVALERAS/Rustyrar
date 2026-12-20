@@ -11,14 +11,34 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StartupAction {
+    #[serde(rename_all = "camelCase")]
+    ExtractHere { archive_path: String },
+    #[serde(rename_all = "camelCase")]
+    ExtractToFolder { archive_path: String },
+    #[serde(rename_all = "camelCase")]
+    CreateZip {
+        output_path: String,
+        inputs: Vec<String>,
+    },
+}
+
+struct ActiveJob {
+    cancel: CancelToken,
+    tracker: Arc<ProgressTracker>,
+}
 
 #[derive(Default)]
 pub struct AppState {
     next_job_id: AtomicU64,
-    active_jobs: Mutex<HashMap<u64, CancelToken>>,
+    active_jobs: Mutex<HashMap<u64, ActiveJob>>,
     startup_archive: Mutex<Option<PathBuf>>,
+    startup_action: Mutex<Option<StartupAction>>,
     drag_staging_dirs: Mutex<Vec<tempfile::TempDir>>,
 }
 
@@ -94,6 +114,15 @@ fn get_startup_archive(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
+fn get_startup_action(state: State<'_, AppState>) -> Option<StartupAction> {
+    state
+        .startup_action
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+#[tauri::command]
 async fn list_archive_cmd(
     path: String,
     password: Option<String>,
@@ -135,22 +164,27 @@ fn start_extract_cmd(
 ) -> Result<u64, CommandError> {
     let job_id = state.next_job_id.fetch_add(1, Ordering::SeqCst) + 1;
     let cancel = CancelToken::new();
+    let app_ev = app.clone();
+    let tracker = Arc::new(ProgressTracker::new("extract", 0, 0, move |progress| {
+        let _ = app_ev.emit(
+            "rustyrar://progress",
+            JobProgressPayload { job_id, progress },
+        );
+    }));
     if let Ok(mut jobs) = state.active_jobs.lock() {
-        jobs.insert(job_id, cancel.clone());
+        jobs.insert(
+            job_id,
+            ActiveJob {
+                cancel: cancel.clone(),
+                tracker: Arc::clone(&tracker),
+            },
+        );
     }
 
     let worker_threads = threads.unwrap_or(0);
     let app_clone = app.clone();
 
-    tokio::task::spawn_blocking(move || {
-        let app_ev = app_clone.clone();
-        let tracker = ProgressTracker::new("extract", 0, 0, move |progress| {
-            let _ = app_ev.emit(
-                "rustyrar://progress",
-                JobProgressPayload { job_id, progress },
-            );
-        });
-
+    tauri::async_runtime::spawn_blocking(move || {
         let result = extract_archive(&options, worker_threads, &tracker, &cancel);
         finish_job(&app_clone, job_id, result.map(|s| (Some(s), None)));
     });
@@ -166,20 +200,25 @@ fn start_create_cmd(
 ) -> Result<u64, CommandError> {
     let job_id = state.next_job_id.fetch_add(1, Ordering::SeqCst) + 1;
     let cancel = CancelToken::new();
+    let app_ev = app.clone();
+    let tracker = Arc::new(ProgressTracker::new("create", 0, 0, move |progress| {
+        let _ = app_ev.emit(
+            "rustyrar://progress",
+            JobProgressPayload { job_id, progress },
+        );
+    }));
     if let Ok(mut jobs) = state.active_jobs.lock() {
-        jobs.insert(job_id, cancel.clone());
+        jobs.insert(
+            job_id,
+            ActiveJob {
+                cancel: cancel.clone(),
+                tracker: Arc::clone(&tracker),
+            },
+        );
     }
 
     let app_clone = app.clone();
-    tokio::task::spawn_blocking(move || {
-        let app_ev = app_clone.clone();
-        let tracker = ProgressTracker::new("create", 0, 0, move |progress| {
-            let _ = app_ev.emit(
-                "rustyrar://progress",
-                JobProgressPayload { job_id, progress },
-            );
-        });
-
+    tauri::async_runtime::spawn_blocking(move || {
         let result = create_archive(&options, &tracker, &cancel);
         finish_job(&app_clone, job_id, result.map(|s| (Some(s), None)));
     });
@@ -196,20 +235,25 @@ fn start_test_cmd(
 ) -> Result<u64, CommandError> {
     let job_id = state.next_job_id.fetch_add(1, Ordering::SeqCst) + 1;
     let cancel = CancelToken::new();
+    let app_ev = app.clone();
+    let tracker = Arc::new(ProgressTracker::new("test", 0, 0, move |progress| {
+        let _ = app_ev.emit(
+            "rustyrar://progress",
+            JobProgressPayload { job_id, progress },
+        );
+    }));
     if let Ok(mut jobs) = state.active_jobs.lock() {
-        jobs.insert(job_id, cancel.clone());
+        jobs.insert(
+            job_id,
+            ActiveJob {
+                cancel: cancel.clone(),
+                tracker: Arc::clone(&tracker),
+            },
+        );
     }
 
     let app_clone = app.clone();
-    tokio::task::spawn_blocking(move || {
-        let app_ev = app_clone.clone();
-        let tracker = ProgressTracker::new("test", 0, 0, move |progress| {
-            let _ = app_ev.emit(
-                "rustyrar://progress",
-                JobProgressPayload { job_id, progress },
-            );
-        });
-
+    tauri::async_runtime::spawn_blocking(move || {
         let result = test_archive(
             Path::new(&archive_path),
             password.as_deref(),
@@ -271,8 +315,20 @@ fn finish_job(
 #[tauri::command]
 fn cancel_job_cmd(state: State<'_, AppState>, job_id: u64) -> bool {
     if let Ok(jobs) = state.active_jobs.lock() {
-        if let Some(tok) = jobs.get(&job_id) {
-            tok.cancel();
+        if let Some(job) = jobs.get(&job_id) {
+            job.cancel.cancel();
+            return true;
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn set_job_paused_cmd(state: State<'_, AppState>, job_id: u64, paused: bool) -> bool {
+    if let Ok(jobs) = state.active_jobs.lock() {
+        if let Some(job) = jobs.get(&job_id) {
+            job.cancel.set_paused(paused);
+            job.tracker.set_paused(paused);
             return true;
         }
     }
@@ -387,6 +443,10 @@ async fn list_disk_directory_cmd(path: String) -> Result<Vec<DiskItem>, CommandE
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = meta.is_dir();
             let is_archive = !is_dir && rustyrar_core::detect_by_extension(&p).is_ok();
+            // Show only folders and supported archive formats in the disk browser.
+            if !is_dir && !is_archive {
+                continue;
+            }
             let modified = meta.modified().ok().and_then(|t| {
                 t.duration_since(std::time::UNIX_EPOCH)
                     .ok()
@@ -498,12 +558,40 @@ fn show_startup_error(msg: &str) {
     }
 }
 
+#[cfg(windows)]
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let report = format!("RustyRAR panic: {info}\n\nBacktrace:\n{bt}\n");
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            let log_dir = local_app.join("RustyRAR");
+            let _ = fs::create_dir_all(&log_dir);
+            let _ = fs::write(log_dir.join("crash.log"), &report);
+        }
+        let short = format!(
+            "RustyRAR encountered an unexpected error:\n\n{info}\n\nDetails were saved to %LOCALAPPDATA%\\RustyRAR\\crash.log"
+        );
+        show_startup_error(&short);
+    }));
+}
+
 pub fn run(startup_archive: Option<PathBuf>) {
+    run_with_action(startup_archive, None);
+}
+
+pub fn run_with_action(
+    startup_archive: Option<PathBuf>,
+    startup_action: Option<StartupAction>,
+) {
     #[cfg(windows)]
-    configure_webview2_fallback();
+    {
+        install_panic_hook();
+        configure_webview2_fallback();
+    }
 
     let state = AppState {
         startup_archive: Mutex::new(startup_archive),
+        startup_action: Mutex::new(startup_action),
         ..Default::default()
     };
 
@@ -513,12 +601,14 @@ pub fn run(startup_archive: Option<PathBuf>) {
         .plugin(tauri_plugin_drag::init())
         .invoke_handler(tauri::generate_handler![
             get_startup_archive,
+            get_startup_action,
             list_archive_cmd,
             preview_entry_cmd,
             start_extract_cmd,
             start_create_cmd,
             start_test_cmd,
             cancel_job_cmd,
+            set_job_paused_cmd,
             prepare_drag_out_cmd,
             get_quick_places_cmd,
             list_disk_directory_cmd,
