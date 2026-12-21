@@ -5,7 +5,7 @@ Unicode True
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.3.1"
+  !define APP_VERSION "0.3.2"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "..\target\release\RustyRAR-v${APP_VERSION}-windows-x64-setup.exe"
@@ -81,14 +81,6 @@ Section "!${APP_NAME} (Core Application)" SecCore
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTALL_REG}" "EstimatedSize" "$0"
-
-  ; Ensure WebView2 Runtime binaries exist on target user PCs
-  IfFileExists "$LOCALAPPDATA\Programs\rustyrar-webview2\msedgewebview2.exe" wv2_ok
-  IfFileExists "$PROGRAMFILES32\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" wv2_ok
-  IfFileExists "$LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" wv2_ok
-  DetailPrint "Installing Microsoft Edge WebView2 Runtime..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri ''https://go.microsoft.com/fwlink/p/?LinkId=2124703'' -OutFile ''$TEMP\MicrosoftEdgeWebView2Setup.exe'' -UseBasicParsing; Start-Process -FilePath ''$TEMP\MicrosoftEdgeWebView2Setup.exe'' -ArgumentList ''/silent'',''/install'' -Wait; Remove-Item ''$TEMP\MicrosoftEdgeWebView2Setup.exe'' -Force -ErrorAction SilentlyContinue"'
-  wv2_ok:
 SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
