@@ -2,8 +2,8 @@
 
 <h1 align="center">RustyRAR</h1>
 
-<p align="center"><b>A fast, memory-safe archive manager for Windows.</b><br>
-Written in Rust with Tauri v2, zero ads, one small installer.</p>
+<p align="center"><b>A fast, memory-safe archive manager for Windows and Linux.</b><br>
+Written in Rust. <a href="#linux">Build the native Linux app</a>.</p>
 
 <p align="center">
   <a href="https://github.com/Sujalx77/Rustyrar/releases/latest"><img src="https://img.shields.io/github/v/release/Sujalx77/Rustyrar?label=version&color=c2410c" alt="Latest release"></a>
@@ -106,6 +106,42 @@ docs/                  Brand guidelines
 ```
 
 ## Building from Source
+
+### Linux
+
+The native desktop app uses eframe on Wayland or X11. It has its own Cargo
+workspace. Build it from the repository root with stable Rust, a C/C++ toolchain,
+pkg-config and the development files for bzip2 and xkbcommon. At runtime use
+an OpenGL driver and xdg-desktop-portal with a file chooser backend (e.g.
+xdg-desktop-portal-kde on Plasma). Windows Explorer integration and the Windows
+installer updater are unavailable on Linux.
+
+```sh
+cargo build --release --locked --manifest-path crates/rustyrar-native/Cargo.toml
+cargo build --release --locked -p rustyrar-cli
+crates/rustyrar-native/target/release/rustyrar-desktop
+```
+
+For optional desktop integration, ensure `~/.local/bin` is on your desktop
+session's PATH. These commands add a launcher and an **Open With** entry.
+
+```sh
+install -Dm755 crates/rustyrar-native/target/release/rustyrar-desktop ~/.local/bin/rustyrar-desktop
+install -Dm755 target/release/rustyrar ~/.local/bin/rustyrar
+install -Dm644 desktop/src-tauri/icons/128x128.png ~/.local/share/icons/hicolor/128x128/apps/dev.rustyrar.app.png
+install -Dm644 scripts/dev.rustyrar.app.desktop ~/.local/share/applications/dev.rustyrar.app.desktop
+update-desktop-database ~/.local/share/applications
+```
+
+Run the core tests and, in a graphical session, the native ZIP round-trip test.
+The latter opens and closes two progress windows.
+
+```sh
+cargo test --locked -p rustyrar-core -p rustyrar-cli
+cargo test --release --locked --manifest-path crates/rustyrar-native/Cargo.toml --test linux -- --ignored
+```
+
+### Windows (Tauri)
 
 Requires Windows 10/11, Rust (stable), Node.js, and optionally NSIS 3.x for the installer:
 

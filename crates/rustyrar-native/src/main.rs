@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
 mod context_menu;
 mod dialogs;
+#[cfg(windows)]
 mod updater;
 
 use eframe::egui::{
-    self, Align, Color32, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, RichText,
+    self, Align, Color32, Frame, Layout, Margin, RichText,
     Rounding, ScrollArea, Stroke, Vec2,
 };
 use rustyrar_core::{
@@ -49,7 +51,9 @@ fn load_icon() -> Option<egui::IconData> {
     })
 }
 
+#[cfg(windows)]
 fn setup_fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontDefinitions, FontFamily};
     let mut fonts = FontDefinitions::default();
     if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
         fonts
@@ -94,11 +98,11 @@ enum LaunchMode {
 }
 
 fn parse_launch_mode() -> LaunchMode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.is_empty() {
         return LaunchMode::Normal(None);
     }
-    if args[0].eq_ignore_ascii_case("extract") {
+    if args[0].eq_ignore_ascii_case(std::ffi::OsStr::new("extract")) {
         let mut to_folder = false;
         let mut archive = None;
         for a in &args[1..] {
@@ -106,7 +110,7 @@ fn parse_launch_mode() -> LaunchMode {
                 to_folder = true;
             } else if a == "--here" {
                 to_folder = false;
-            } else if !a.starts_with("--") {
+            } else if !a.as_encoded_bytes().starts_with(b"--") {
                 archive = Some(PathBuf::from(a));
             }
         }
@@ -119,7 +123,7 @@ fn parse_launch_mode() -> LaunchMode {
             return LaunchMode::QuickExtract { archive: p, target };
         }
     }
-    if args[0].eq_ignore_ascii_case("create") && args.len() >= 3 {
+    if args[0].eq_ignore_ascii_case(std::ffi::OsStr::new("create")) && args.len() >= 3 {
         let output = PathBuf::from(&args[1]);
         let inputs = args[2..].iter().map(PathBuf::from).collect();
         return LaunchMode::QuickCreate { output, inputs };
@@ -136,6 +140,7 @@ enum OpResult {
     Extract(Result<OperationSummary, String>),
     Create(Result<OperationSummary, String>),
     Test(Result<TestSummary, String>),
+    #[cfg(windows)]
     Update(Result<updater::UpdateInfo, String>),
 }
 
@@ -170,10 +175,15 @@ struct RustyRarApp {
 
     // Settings modal
     show_settings: bool,
+    #[cfg(windows)]
     ctx_menu_enabled: bool,
+    #[cfg(windows)]
     update_info: Option<updater::UpdateInfo>,
+    #[cfg(windows)]
     update_checking: bool,
+    #[cfg(windows)]
     update_error: Option<String>,
+    #[cfg(windows)]
     update_available_dot: bool,
 
     // Background job state
@@ -183,6 +193,7 @@ struct RustyRarApp {
 
 impl RustyRarApp {
     fn new(cc: &eframe::CreationContext<'_>, mode: LaunchMode) -> Self {
+        #[cfg(windows)]
         setup_fonts(&cc.egui_ctx);
         let logo_tex = {
             let bytes = include_bytes!("../../../desktop/src-tauri/icons/128x128.png");
@@ -195,6 +206,7 @@ impl RustyRarApp {
             })
         };
 
+        #[cfg(windows)]
         let ctx_menu_enabled = context_menu::status().enabled;
         let mut app = Self {
             theme: ThemeMode::Dark,
@@ -211,10 +223,15 @@ impl RustyRarApp {
             create_level: CompressionLevel::Normal,
             create_password: String::new(),
             show_settings: false,
+            #[cfg(windows)]
             ctx_menu_enabled,
+            #[cfg(windows)]
             update_info: None,
+            #[cfg(windows)]
             update_checking: false,
+            #[cfg(windows)]
             update_error: None,
+            #[cfg(windows)]
             update_available_dot: false,
             cancel: CancelToken::new(),
             shared: Arc::new(Mutex::new(SharedState {
@@ -238,6 +255,7 @@ impl RustyRarApp {
             }
             LaunchMode::Normal(None) => {
                 // Silent background update check on startup
+                #[cfg(windows)]
                 app.trigger_update_check(cc.egui_ctx.clone());
             }
         }
@@ -419,6 +437,7 @@ impl RustyRarApp {
         });
     }
 
+    #[cfg(windows)]
     fn trigger_update_check(&mut self, ctx: egui::Context) {
         if self.update_checking {
             return;
@@ -470,11 +489,13 @@ impl RustyRarApp {
                     self.last_error = None;
                 }
                 OpResult::Test(Err(e)) => self.last_error = Some(e),
+                #[cfg(windows)]
                 OpResult::Update(Ok(info)) => {
                     self.update_checking = false;
                     self.update_available_dot = info.update_available;
                     self.update_info = Some(info);
                 }
+                #[cfg(windows)]
                 OpResult::Update(Err(e)) => {
                     self.update_checking = false;
                     self.update_error = Some(e);
@@ -593,6 +614,9 @@ impl RustyRarApp {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        #[cfg(not(windows))]
+                        let label = "Settings";
+                        #[cfg(windows)]
                         let label = if self.update_available_dot {
                             "Settings ●"
                         } else {
@@ -880,60 +904,61 @@ impl RustyRarApp {
                         ui.selectable_value(&mut self.theme, ThemeMode::Light, "Light");
                     });
                     ui.add_space(8.0);
-                    let mut enabled = self.ctx_menu_enabled;
-                    if ui
-                        .checkbox(&mut enabled, "Windows Explorer right-click menu (HKCU, no admin)")
-                        .changed()
+                    #[cfg(windows)]
                     {
-                        match context_menu::set_enabled(enabled) {
-                            Ok(st) => self.ctx_menu_enabled = st.enabled,
-                            Err(e) => self.last_error = Some(e),
-                        }
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.strong("Updates");
-                        ui.label(RichText::new(format!("Current: v{APP_VERSION}")).weak());
+                        let mut enabled = self.ctx_menu_enabled;
                         if ui
-                            .add_enabled(!self.update_checking, egui::Button::new("Check now"))
-                            .clicked()
+                            .checkbox(&mut enabled, "Windows Explorer right-click menu (HKCU, no admin)")
+                            .changed()
                         {
-                            self.trigger_update_check(ctx.clone());
+                            match context_menu::set_enabled(enabled) {
+                                Ok(st) => self.ctx_menu_enabled = st.enabled,
+                                Err(e) => self.last_error = Some(e),
+                            }
                         }
-                    });
-                    if self.update_checking {
-                        ui.label(RichText::new("Checking GitHub Releases...").weak());
-                    } else if let Some(err) = &self.update_error {
-                        ui.label(RichText::new(err).color(Color32::from_rgb(248, 113, 113)).small());
-                    } else if let Some(info) = self.update_info.clone() {
-                        if info.update_available {
-                            ui.label(
-                                RichText::new(format!("New version v{} available!", info.latest_version))
-                                    .color(ACCENT)
-                                    .strong(),
-                            );
-                            if let (Some(url), Some(name)) = (info.installer_url, info.installer_name) {
-                                if ui.button("Download & Install Update").clicked() {
-                                    if let Err(e) = updater::download_and_launch_installer(&url, &name) {
-                                        self.update_error = Some(e);
-                                    } else {
-                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.strong("Updates");
+                            ui.label(RichText::new(format!("Current: v{APP_VERSION}")).weak());
+                            if ui
+                                .add_enabled(!self.update_checking, egui::Button::new("Check now"))
+                                .clicked()
+                            {
+                                self.trigger_update_check(ctx.clone());
+                            }
+                        });
+                        if self.update_checking {
+                            ui.label(RichText::new("Checking GitHub Releases...").weak());
+                        } else if let Some(err) = &self.update_error {
+                            ui.label(RichText::new(err).color(Color32::from_rgb(248, 113, 113)).small());
+                        } else if let Some(info) = self.update_info.clone() {
+                            if info.update_available {
+                                ui.label(
+                                    RichText::new(format!("New version v{} available!", info.latest_version))
+                                        .color(ACCENT)
+                                        .strong(),
+                                );
+                                if let (Some(url), Some(name)) = (info.installer_url, info.installer_name) {
+                                    if ui.button("Download & Install Update").clicked() {
+                                        if let Err(e) = updater::download_and_launch_installer(&url, &name) {
+                                            self.update_error = Some(e);
+                                        } else {
+                                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                        }
                                     }
                                 }
+                            } else {
+                                ui.label(
+                                    RichText::new("You are on the latest version.")
+                                        .color(Color32::from_rgb(89, 195, 123)),
+                                );
                             }
-                        } else {
-                            ui.label(
-                                RichText::new("You are on the latest version.")
-                                    .color(Color32::from_rgb(89, 195, 123)),
-                            );
                         }
+                        ui.separator();
                     }
-                    ui.separator();
                     ui.horizontal(|ui| {
                         ui.label("About RustyRAR by Sujalx7 —");
-                        if ui.hyperlink("github.com/Sujalx77/Rustyrar").clicked() {
-                            dialogs::open_url(GITHUB_URL);
-                        }
+                        ui.hyperlink_to("github.com/Sujalx77/Rustyrar", GITHUB_URL);
                     });
                 });
             self.show_settings = open;
@@ -964,6 +989,7 @@ fn main() -> eframe::Result<()> {
     );
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_TITLE)
+        .with_app_id("dev.rustyrar.app")
         .with_inner_size(if is_quick {
             [460.0, 175.0]
         } else {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::Command;
 
 #[cfg(windows)]
@@ -75,21 +76,42 @@ pub fn save_archive_dialog(default_name: &str, ext: &str) -> Option<PathBuf> {
     run_ps(&script).map(PathBuf::from)
 }
 
-#[cfg(windows)]
-pub fn open_url(url: &str) {
-    let _ = Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+#[cfg(target_os = "linux")]
+pub fn open_archive_dialog() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Open Archive — RustyRAR")
+        .add_filter("Archives", &["zip", "rar", "7z", "tar", "gz", "tgz", "zst"])
+        .add_filter("All files", &["*"])
+        .pick_file()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn pick_files_dialog() -> Vec<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Select Files to Compress")
+        .pick_files()
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pick_folder_dialog(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+#[cfg(target_os = "linux")]
+pub fn save_archive_dialog(default_name: &str, ext: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Save Archive — RustyRAR")
+        .set_file_name(default_name)
+        .add_filter("Archive", &[ext])
+        .save_file()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn open_archive_dialog() -> Option<PathBuf> { None }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn pick_files_dialog() -> Vec<PathBuf> { Vec::new() }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn pick_folder_dialog(_title: &str) -> Option<PathBuf> { None }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn save_archive_dialog(_default_name: &str, _ext: &str) -> Option<PathBuf> { None }
-#[cfg(not(windows))]
-pub fn open_url(_url: &str) {}
