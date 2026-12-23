@@ -167,6 +167,7 @@ struct RustyRarApp {
     archive_password: String,
     filter: String,
     last_error: Option<String>,
+    settings_error: Option<String>,
     toast: Option<String>,
 
     // Create archive modal
@@ -226,6 +227,7 @@ impl RustyRarApp {
             archive_password: String::new(),
             filter: String::new(),
             last_error: None,
+            settings_error: None,
             toast: None,
             show_create: false,
             create_inputs: Vec::new(),
@@ -411,32 +413,54 @@ impl RustyRarApp {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create settings directory: {e}"))?;
         }
-        let mut obj = std::fs::read_to_string(&p)
-            .ok()
-            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
+        let mut obj = match std::fs::read_to_string(&p) {
+            Ok(txt) => {
+                let parsed: serde_json::Value = serde_json::from_str(&txt)
+                    .map_err(|e| format!("Invalid settings file JSON: {e}"))?;
+                parsed
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| "Settings file root must be a JSON object.".to_owned())?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+            Err(e) => return Err(format!("Failed to read settings file: {e}")),
+        };
         obj.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
         let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
             .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-        let tmp = p.with_extension("json.tmp");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = p.with_file_name(format!(
+            "native_settings.{}.{}.tmp",
+            std::process::id(),
+            nanos
+        ));
         std::fs::write(&tmp, serialized)
             .map_err(|e| format!("Failed to write settings file: {e}"))?;
-        std::fs::rename(&tmp, &p)
-            .map_err(|e| format!("Failed to replace settings file: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp, &p) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Failed to replace settings file: {e}"));
+        }
         Ok(())
+    }
+
+    fn save_setting(&mut self, key: &str, value: &str) {
+        match Self::save_setting_key(key, value) {
+            Ok(()) => self.settings_error = None,
+            Err(e) => self.settings_error = Some(e),
+        }
     }
 
     fn set_language(&mut self, lang: Language) {
         self.lang = lang;
-        if let Err(e) = Self::save_setting_key("language", lang.code()) {
-            self.last_error = Some(e);
-        }
+        self.save_setting("language", lang.code());
         #[cfg(windows)]
         {
             self.ctx_menu_enabled = context_menu::status().enabled;
             if let Err(e) = context_menu::update_labels_if_enabled(self.lang) {
-                self.last_error = Some(e);
+                self.settings_error = Some(e);
             }
         }
     }
@@ -1048,7 +1072,7 @@ impl RustyRarApp {
                             self.cancel.cancel();
                         }
                         ctx.request_repaint_after(std::time::Duration::from_millis(60));
-                    } else if let Some(err) = &self.last_error {
+                    } else if let Some(err) = self.last_error.as_deref().or(self.settings_error.as_deref()) {
                         ui.label(RichText::new(err).color(Color32::from_rgb(248, 113, 113)).small());
                     } else if let Some(msg) = &self.toast {
                         ui.label(RichText::new(msg).color(Color32::from_rgb(34, 197, 94)).small());
@@ -1342,24 +1366,21 @@ impl RustyRarApp {
                             )
                             .changed()
                         {
-                            if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
-                                self.last_error = Some(e);
-                            }
+                            let path = self.rar_exe_path.trim().to_owned();
+                            self.save_setting("rar_exe_path", &path);
                         }
                         if ui.button(s.btn_browse).clicked() {
                             if let Some(p) = dialogs::pick_rar_exe_dialog(self.lang) {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
-                                    self.last_error = Some(e);
-                                }
+                                let path = self.rar_exe_path.trim().to_owned();
+                                self.save_setting("rar_exe_path", &path);
                             }
                         }
                         if ui.button(s.btn_autodetect).clicked() {
                             if let Some(p) = Self::detect_rar_exe() {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
-                                    self.last_error = Some(e);
-                                }
+                                let path = self.rar_exe_path.trim().to_owned();
+                                self.save_setting("rar_exe_path", &path);
                                 self.toast = Some(i18n::fmt_found_rar(self.lang, &self.rar_exe_path));
                             } else {
                                 self.last_error = Some(s.rar_not_found_err.to_owned());
