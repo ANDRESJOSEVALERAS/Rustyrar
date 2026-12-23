@@ -405,30 +405,39 @@ impl RustyRarApp {
         (rar, lang)
     }
 
-    fn save_settings(&self) {
-        if let Some(p) = Self::settings_file() {
-            if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let v = serde_json::json!({
-                "rar_exe_path": self.rar_exe_path.trim(),
-                "language": self.lang.code(),
-            });
-            if let Ok(s) = serde_json::to_string_pretty(&v) {
-                let _ = std::fs::write(p, s);
-            }
+    fn save_setting_key(key: &str, value: &str) -> Result<(), String> {
+        let p = Self::settings_file().ok_or_else(|| "Unable to resolve settings path.".to_owned())?;
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create settings directory: {e}"))?;
         }
+        let mut obj = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|txt| serde_json::from_str::<serde_json::Value>(&txt).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        obj.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+        let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
+            .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+        let tmp = p.with_extension("json.tmp");
+        std::fs::write(&tmp, serialized)
+            .map_err(|e| format!("Failed to write settings file: {e}"))?;
+        std::fs::rename(&tmp, &p)
+            .map_err(|e| format!("Failed to replace settings file: {e}"))?;
+        Ok(())
     }
 
     fn set_language(&mut self, lang: Language) {
-        if self.lang == lang {
-            return;
-        }
         self.lang = lang;
-        self.save_settings();
+        if let Err(e) = Self::save_setting_key("language", lang.code()) {
+            self.last_error = Some(e);
+        }
         #[cfg(windows)]
-        if self.ctx_menu_enabled {
-            let _ = context_menu::set_enabled(true, self.lang);
+        {
+            self.ctx_menu_enabled = context_menu::status().enabled;
+            if let Err(e) = context_menu::update_labels_if_enabled(self.lang) {
+                self.last_error = Some(e);
+            }
         }
     }
 
@@ -1308,11 +1317,11 @@ impl RustyRarApp {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(s.lbl_language);
-                        let mut selected_lang = self.lang;
-                        ui.selectable_value(&mut selected_lang, Language::En, "English");
-                        ui.selectable_value(&mut selected_lang, Language::Es, "Español");
-                        if selected_lang != self.lang {
-                            self.set_language(selected_lang);
+                        if ui.selectable_label(self.lang == Language::En, "English").clicked() {
+                            self.set_language(Language::En);
+                        }
+                        if ui.selectable_label(self.lang == Language::Es, "Español").clicked() {
+                            self.set_language(Language::Es);
                         }
                     });
                     ui.horizontal(|ui| {
@@ -1333,18 +1342,24 @@ impl RustyRarApp {
                             )
                             .changed()
                         {
-                            self.save_settings();
+                            if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
+                                self.last_error = Some(e);
+                            }
                         }
                         if ui.button(s.btn_browse).clicked() {
                             if let Some(p) = dialogs::pick_rar_exe_dialog(self.lang) {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                self.save_settings();
+                                if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
+                                    self.last_error = Some(e);
+                                }
                             }
                         }
                         if ui.button(s.btn_autodetect).clicked() {
                             if let Some(p) = Self::detect_rar_exe() {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                self.save_settings();
+                                if let Err(e) = Self::save_setting_key("rar_exe_path", self.rar_exe_path.trim()) {
+                                    self.last_error = Some(e);
+                                }
                                 self.toast = Some(i18n::fmt_found_rar(self.lang, &self.rar_exe_path));
                             } else {
                                 self.last_error = Some(s.rar_not_found_err.to_owned());

@@ -201,6 +201,57 @@ pub fn set_enabled(enable: bool, lang: Language) -> Result<ContextMenuStatus, St
     Ok(status())
 }
 
+/// Updates only the display labels of already-registered HKCU context menu keys
+/// without creating removed entries or changing registered executable commands.
+#[cfg(windows)]
+pub fn update_labels_if_enabled(lang: Language) -> Result<(), String> {
+    use std::io::ErrorKind;
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let s = tr(lang);
+    let exts = [".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst"];
+
+    let update_key = |subkey: &str, label: &str| -> Result<(), String> {
+        match hkcu.open_subkey_with_flags(subkey, KEY_SET_VALUE) {
+            Ok(key) => key
+                .set_value("", &label)
+                .map_err(|e| format!("failed to update context menu label: {e}")),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("failed to open context menu key: {e}")),
+        }
+    };
+
+    update_key(r"Software\Classes\*\shell\RustyRAR.Compress", s.ctx_compress)?;
+    update_key(r"Software\Classes\Directory\shell\RustyRAR.Compress", s.ctx_compress)?;
+    update_key(
+        r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractHere",
+        s.ctx_extract_here,
+    )?;
+    update_key(
+        r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractFolder",
+        s.ctx_extract_folder,
+    )?;
+
+    for ext in exts {
+        update_key(
+            &format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.Open"),
+            s.ctx_open,
+        )?;
+        update_key(
+            &format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.ExtractHere"),
+            s.ctx_extract_here,
+        )?;
+        update_key(
+            &format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RustyRAR.ExtractFolder"),
+            s.ctx_extract_folder,
+        )?;
+    }
+
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub fn status() -> ContextMenuStatus {
     ContextMenuStatus {
@@ -213,4 +264,9 @@ pub fn status() -> ContextMenuStatus {
 #[cfg(not(windows))]
 pub fn set_enabled(_enable: bool, _lang: Language) -> Result<ContextMenuStatus, String> {
     Err("Windows Explorer context menu integration is available only on Windows.".to_owned())
+}
+
+#[cfg(not(windows))]
+pub fn update_labels_if_enabled(_lang: Language) -> Result<(), String> {
+    Ok(())
 }

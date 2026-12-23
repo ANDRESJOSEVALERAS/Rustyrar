@@ -34,14 +34,26 @@ impl Language {
             }
             let lang_id = unsafe { GetUserDefaultUILanguage() };
             if (lang_id & 0x03FF) == 0x0A {
-                return Language::Es;
+                Language::Es
+            } else {
+                Language::En
             }
         }
-        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Ok(val) = std::env::var(key) {
-                if let Some(lang) = Self::from_code(&val) {
-                    return lang;
-                }
+        #[cfg(not(windows))]
+        {
+            let vals: Vec<Option<String>> = ["LC_ALL", "LC_MESSAGES", "LANG"]
+                .into_iter()
+                .map(|k| std::env::var(k).ok())
+                .collect();
+            Self::detect_from_env_vars(vals.iter().map(|v| v.as_deref()))
+        }
+    }
+
+    #[allow(dead_code)]
+    fn detect_from_env_vars<'a>(vars: impl IntoIterator<Item = Option<&'a str>>) -> Self {
+        for val in vars.into_iter().flatten() {
+            if !val.trim().is_empty() {
+                return Self::from_code(val).unwrap_or(Language::En);
             }
         }
         Language::En
@@ -537,6 +549,26 @@ mod tests {
         assert_eq!(Language::from_code("fr"), None);
         assert_eq!(Language::En.code(), "en");
         assert_eq!(Language::Es.code(), "es");
+    }
+
+    #[test]
+    fn env_locale_precedence_respects_first_nonempty() {
+        assert_eq!(
+            Language::detect_from_env_vars([Some("C"), None, Some("es_ES.UTF-8")]),
+            Language::En
+        );
+        assert_eq!(
+            Language::detect_from_env_vars([Some(""), None, Some("es_ES.UTF-8")]),
+            Language::Es
+        );
+        assert_eq!(
+            Language::detect_from_env_vars([None, Some("es_MX"), Some("en_US")]),
+            Language::Es
+        );
+        assert_eq!(
+            Language::detect_from_env_vars([None, None, None]),
+            Language::En
+        );
     }
 
     #[test]
