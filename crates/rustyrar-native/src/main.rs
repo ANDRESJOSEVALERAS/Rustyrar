@@ -3,6 +3,7 @@
 #[cfg(windows)]
 mod context_menu;
 mod dialogs;
+mod i18n;
 #[cfg(windows)]
 mod updater;
 
@@ -10,6 +11,7 @@ use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, RichText,
     Rounding, ScrollArea, Stroke, Vec2,
 };
+use i18n::{Language, tr};
 use rustyrar_core::{
     create_archive, extract_archive, list_archive, test_archive, ArchiveEntry, ArchiveFormat,
     ArchiveListing, CancelToken, CompressionLevel, CreateOptions, ExtractOptions, ExtractTarget,
@@ -156,6 +158,7 @@ struct SharedState {
 
 struct RustyRarApp {
     theme: ThemeMode,
+    lang: Language,
     mode: LaunchMode,
     logo_tex: Option<egui::TextureHandle>,
 
@@ -209,11 +212,14 @@ impl RustyRarApp {
 
         #[cfg(windows)]
         let ctx_menu_enabled = context_menu::status().enabled;
-        let saved_rar = Self::load_rar_exe_path()
+        let (saved_rar_opt, saved_lang_opt) = Self::load_settings();
+        let saved_rar = saved_rar_opt
             .or_else(|| Self::detect_rar_exe().map(|p| p.to_string_lossy().into_owned()))
             .unwrap_or_default();
+        let lang = saved_lang_opt.unwrap_or_else(Language::detect_system);
         let mut app = Self {
             theme: ThemeMode::Dark,
+            lang,
             mode: mode.clone(),
             logo_tex,
             listing: None,
@@ -289,11 +295,8 @@ impl RustyRarApp {
         let pw = (!self.archive_password.is_empty()).then_some(self.archive_password.as_str());
         match list_archive(&path, pw) {
             Ok(listing) => {
-                self.toast = Some(format!(
-                    "Opened {} ({} files)",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    listing.entry_count
-                ));
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.toast = Some(i18n::fmt_opened(self.lang, &name, listing.entry_count));
                 self.listing = Some(listing);
                 self.last_error = None;
             }
@@ -322,6 +325,7 @@ impl RustyRarApp {
         self.cancel = CancelToken::new();
         let cancel = self.cancel.clone();
         let shared = self.shared.clone();
+        let lang = self.lang;
         let password = (!self.archive_password.is_empty()).then(|| self.archive_password.clone());
         {
             let mut s = shared.lock().unwrap();
@@ -330,10 +334,8 @@ impl RustyRarApp {
             s.had_error = false;
             s.progress_pct = 0.0;
             s.current_file.clear();
-            s.status = format!(
-                "Extracting {}...",
-                archive_path.file_name().unwrap_or_default().to_string_lossy()
-            );
+            let name = archive_path.file_name().unwrap_or_default().to_string_lossy();
+            s.status = i18n::fmt_extracting(lang, &name);
         }
         thread::spawn(move || {
             let tracker = Self::make_tracker("extract", shared.clone());
@@ -353,11 +355,11 @@ impl RustyRarApp {
                 s.progress_pct = 100.0;
             }
             s.status = match &res {
-                Ok(sum) => format!(
-                    "Extracted {} files ({}) in {:.2}s",
+                Ok(sum) => i18n::fmt_extracted(
+                    lang,
                     sum.files_processed,
-                    fmt_bytes(sum.bytes_processed),
-                    sum.elapsed_ms as f64 / 1000.0
+                    &fmt_bytes(sum.bytes_processed),
+                    sum.elapsed_ms as f64 / 1000.0,
                 ),
                 Err(err) => err.clone(),
             };
@@ -381,25 +383,52 @@ impl RustyRarApp {
         }
     }
 
-    fn load_rar_exe_path() -> Option<String> {
-        let p = Self::settings_file()?;
-        let txt = std::fs::read_to_string(p).ok()?;
-        let v: serde_json::Value = serde_json::from_str(&txt).ok()?;
-        v.get("rar_exe_path")
+    fn load_settings() -> (Option<String>, Option<Language>) {
+        let Some(p) = Self::settings_file() else {
+            return (None, None);
+        };
+        let Ok(txt) = std::fs::read_to_string(p) else {
+            return (None, None);
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
+            return (None, None);
+        };
+        let rar = v
+            .get("rar_exe_path")
             .and_then(|s| s.as_str())
             .filter(|s| !s.trim().is_empty())
-            .map(|s| s.to_owned())
+            .map(|s| s.to_owned());
+        let lang = v
+            .get("language")
+            .and_then(|s| s.as_str())
+            .and_then(Language::from_code);
+        (rar, lang)
     }
 
-    fn save_rar_exe_path(path: &str) {
+    fn save_settings(&self) {
         if let Some(p) = Self::settings_file() {
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let v = serde_json::json!({ "rar_exe_path": path.trim() });
+            let v = serde_json::json!({
+                "rar_exe_path": self.rar_exe_path.trim(),
+                "language": self.lang.code(),
+            });
             if let Ok(s) = serde_json::to_string_pretty(&v) {
                 let _ = std::fs::write(p, s);
             }
+        }
+    }
+
+    fn set_language(&mut self, lang: Language) {
+        if self.lang == lang {
+            return;
+        }
+        self.lang = lang;
+        self.save_settings();
+        #[cfg(windows)]
+        if self.ctx_menu_enabled {
+            let _ = context_menu::set_enabled(true, self.lang);
         }
     }
 
@@ -516,6 +545,7 @@ impl RustyRarApp {
         self.cancel = CancelToken::new();
         let cancel = self.cancel.clone();
         let shared = self.shared.clone();
+        let lang = self.lang;
         let rar_exe = (!self.rar_exe_path.trim().is_empty())
             .then(|| PathBuf::from(self.rar_exe_path.trim()));
         {
@@ -525,10 +555,8 @@ impl RustyRarApp {
             s.had_error = false;
             s.progress_pct = 0.0;
             s.current_file.clear();
-            s.status = format!(
-                "Creating {}...",
-                output_path.file_name().unwrap_or_default().to_string_lossy()
-            );
+            let name = output_path.file_name().unwrap_or_default().to_string_lossy();
+            s.status = i18n::fmt_creating(lang, &name);
         }
         thread::spawn(move || {
             let res = if format == ArchiveFormat::Rar {
@@ -540,7 +568,7 @@ impl RustyRarApp {
                         level,
                         password.as_deref(),
                     ),
-                    _ => Err("External Rar.exe not configured. Set its path in Settings.".to_owned()),
+                    _ => Err(tr(lang).rar_not_configured_err.to_owned()),
                 }
             } else {
                 let tracker = Self::make_tracker("create", shared.clone());
@@ -562,13 +590,16 @@ impl RustyRarApp {
                 s.progress_pct = 100.0;
             }
             s.status = match &res {
-                Ok(sum) => format!(
-                    "Created {} ({} files, {}) in {:.2}s",
-                    sum.output_path.file_name().unwrap_or_default().to_string_lossy(),
-                    sum.files_processed,
-                    fmt_bytes(sum.bytes_processed),
-                    sum.elapsed_ms as f64 / 1000.0
-                ),
+                Ok(sum) => {
+                    let name = sum.output_path.file_name().unwrap_or_default().to_string_lossy();
+                    i18n::fmt_created_full(
+                        lang,
+                        &name,
+                        sum.files_processed,
+                        &fmt_bytes(sum.bytes_processed),
+                        sum.elapsed_ms as f64 / 1000.0,
+                    )
+                }
                 Err(err) => err.clone(),
             };
             s.result = Some(OpResult::Create(res));
@@ -585,7 +616,7 @@ impl RustyRarApp {
             s.busy = true;
             s.progress_pct = 0.0;
             s.current_file.clear();
-            s.status = "Testing archive integrity...".into();
+            s.status = tr(self.lang).status_testing.into();
         }
         thread::spawn(move || {
             let tracker = Self::make_tracker("test", shared.clone());
@@ -621,30 +652,31 @@ impl RustyRarApp {
         if let Some(res) = taken {
             match res {
                 OpResult::Extract(Ok(sum)) => {
-                    self.toast = Some(format!(
-                        "Extracted {} files ({}) in {:.2}s",
+                    self.toast = Some(i18n::fmt_extracted(
+                        self.lang,
                         sum.files_processed,
-                        fmt_bytes(sum.bytes_processed),
-                        sum.elapsed_ms as f64 / 1000.0
+                        &fmt_bytes(sum.bytes_processed),
+                        sum.elapsed_ms as f64 / 1000.0,
                     ));
                     self.last_error = None;
                 }
                 OpResult::Extract(Err(e)) => self.last_error = Some(e),
                 OpResult::Create(Ok(sum)) => {
-                    self.toast = Some(format!(
-                        "Created {} ({})",
-                        sum.output_path.file_name().unwrap_or_default().to_string_lossy(),
-                        fmt_bytes(sum.bytes_processed)
+                    let name = sum.output_path.file_name().unwrap_or_default().to_string_lossy();
+                    self.toast = Some(i18n::fmt_created_short(
+                        self.lang,
+                        &name,
+                        &fmt_bytes(sum.bytes_processed),
                     ));
                     self.show_create = false;
                     self.open_archive(sum.output_path);
                 }
                 OpResult::Create(Err(e)) => self.last_error = Some(e),
                 OpResult::Test(Ok(sum)) => {
-                    self.toast = Some(format!(
-                        "Integrity OK: {} files verified ({})",
+                    self.toast = Some(i18n::fmt_integrity_ok(
+                        self.lang,
                         sum.files_tested,
-                        fmt_bytes(sum.bytes_verified)
+                        &fmt_bytes(sum.bytes_verified),
                     ));
                     self.last_error = None;
                 }
@@ -665,6 +697,7 @@ impl RustyRarApp {
     }
 
     fn draw_quick_mode(&mut self, ctx: &egui::Context) {
+        let s = tr(self.lang);
         let (busy, status, done, had_error, pct, cur_file) = {
             let s = self.shared.lock().unwrap();
             (s.busy, s.status.clone(), s.done, s.had_error, s.progress_pct, s.current_file.clone())
@@ -674,9 +707,9 @@ impl RustyRarApp {
                 ui.add_space(14.0);
                 ui.heading(
                     RichText::new(if matches!(self.mode, LaunchMode::QuickCreate { .. }) {
-                        "RustyRAR — Creating Archive"
+                        s.quick_creating
                     } else {
-                        "RustyRAR — Extracting"
+                        s.quick_extracting
                     })
                     .size(18.0)
                     .strong(),
@@ -701,10 +734,10 @@ impl RustyRarApp {
                 }
                 ui.add_space(14.0);
                 if busy {
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(s.btn_cancel).clicked() {
                         self.cancel.cancel();
                     }
-                } else if ui.button("Close").clicked() {
+                } else if ui.button(s.btn_close).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
@@ -730,7 +763,8 @@ impl RustyRarApp {
     }
 
     fn toolbar_btn(ui: &mut egui::Ui, label: &str, glyph: &str, glyph_color: Color32, enabled: bool) -> bool {
-        let desired = Vec2::new(66.0, 56.0);
+        let width = (label.chars().count() as f32 * 6.5 + 14.0).max(66.0);
+        let desired = Vec2::new(width, 56.0);
         let (rect, resp) = ui.allocate_exact_size(
             desired,
             if enabled {
@@ -770,6 +804,7 @@ impl RustyRarApp {
     }
 
     fn draw_main_ui(&mut self, ctx: &egui::Context) {
+        let s = tr(self.lang);
         let busy = self.shared.lock().unwrap().busy;
         let has_listing = self.listing.is_some();
         let dark = self.theme == ThemeMode::Dark;
@@ -789,86 +824,97 @@ impl RustyRarApp {
             .frame(Frame::none().fill(chrome_bg).inner_margin(Margin::symmetric(6.0, 2.0)))
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
-                    ui.menu_button("File", |ui| {
-                        if ui.button("Open Archive...").clicked() {
+                    ui.menu_button(s.menu_file, |ui| {
+                        if ui.button(s.menu_open_archive).clicked() {
                             ui.close_menu();
-                            if let Some(p) = dialogs::open_archive_dialog() {
+                            if let Some(p) = dialogs::open_archive_dialog(self.lang) {
                                 self.open_archive(p);
                             }
                         }
-                        if ui.button("Create Archive...").clicked() {
+                        if ui.button(s.menu_create_archive).clicked() {
                             ui.close_menu();
                             self.show_create = true;
                         }
                         ui.separator();
-                        if ui.button("Exit").clicked() {
+                        if ui.button(s.menu_exit).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
-                    ui.menu_button("Commands", |ui| {
-                        if ui.add_enabled(has_listing && !busy, egui::Button::new("Extract Here")).clicked() {
+                    ui.menu_button(s.menu_commands, |ui| {
+                        if ui.add_enabled(has_listing && !busy, egui::Button::new(s.menu_extract_here)).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 self.start_extract(l.archive_path, ExtractTarget::Here, Vec::new(), true);
                             }
                         }
-                        if ui.add_enabled(has_listing && !busy, egui::Button::new("Extract to Folder")).clicked() {
+                        if ui.add_enabled(has_listing && !busy, egui::Button::new(s.menu_extract_to_folder)).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 self.start_extract(l.archive_path, ExtractTarget::ToFolder, Vec::new(), true);
                             }
                         }
-                        if ui.add_enabled(has_listing && !busy, egui::Button::new("Smart Extract (BandiZip-style)")).clicked() {
+                        if ui.add_enabled(has_listing && !busy, egui::Button::new(s.menu_smart_extract)).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 let tgt = Self::smart_extract_target(&l);
                                 self.start_extract(l.archive_path, tgt, Vec::new(), true);
                             }
                         }
-                        if ui.add_enabled(has_listing && !busy, egui::Button::new("Extract To...")).clicked() {
+                        if ui.add_enabled(has_listing && !busy, egui::Button::new(s.menu_extract_to)).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
-                                if let Some(dir) = dialogs::pick_folder_dialog("Select Extract Folder") {
+                                if let Some(dir) = dialogs::pick_folder_dialog(s.dlg_pick_extract_folder) {
                                     self.start_extract(l.archive_path, ExtractTarget::Custom(dir), Vec::new(), true);
                                 }
                             }
                         }
                         ui.separator();
-                        if ui.add_enabled(has_listing && !busy, egui::Button::new("Test Archive")).clicked() {
+                        if ui.add_enabled(has_listing && !busy, egui::Button::new(s.menu_test_archive)).clicked() {
                             ui.close_menu();
                             if let Some(l) = self.listing.clone() {
                                 self.start_test(l.archive_path);
                             }
                         }
                     });
-                    ui.menu_button("Tools", |ui| {
-                        if ui.button("Clear Current View").clicked() {
+                    ui.menu_button(s.menu_tools, |ui| {
+                        if ui.button(s.menu_clear_view).clicked() {
                             ui.close_menu();
                             self.listing = None;
                             self.filter.clear();
                         }
                     });
-                    ui.menu_button("Options", |ui| {
-                        if ui.button("Settings...").clicked() {
+                    ui.menu_button(s.menu_options, |ui| {
+                        if ui.button(s.menu_settings).clicked() {
                             ui.close_menu();
                             self.show_settings = true;
                         }
                         ui.separator();
-                        if ui.selectable_label(self.theme == ThemeMode::Light, "Light Theme (Classic WinRAR)").clicked() {
+                        ui.menu_button(s.menu_language, |ui| {
+                            if ui.selectable_label(self.lang == Language::En, "English").clicked() {
+                                self.set_language(Language::En);
+                                ui.close_menu();
+                            }
+                            if ui.selectable_label(self.lang == Language::Es, "Español").clicked() {
+                                self.set_language(Language::Es);
+                                ui.close_menu();
+                            }
+                        });
+                        ui.separator();
+                        if ui.selectable_label(self.theme == ThemeMode::Light, s.menu_theme_light).clicked() {
                             self.theme = ThemeMode::Light;
                             ui.close_menu();
                         }
-                        if ui.selectable_label(self.theme == ThemeMode::Dark, "Dark Theme").clicked() {
+                        if ui.selectable_label(self.theme == ThemeMode::Dark, s.menu_theme_dark).clicked() {
                             self.theme = ThemeMode::Dark;
                             ui.close_menu();
                         }
                     });
-                    ui.menu_button("Help", |ui| {
-                        if ui.button("GitHub Repository").clicked() {
+                    ui.menu_button(s.menu_help, |ui| {
+                        if ui.button(s.menu_github_repo).clicked() {
                             ui.close_menu();
                             ctx.open_url(egui::OpenUrl::new_tab("https://github.com/Sujalx77/Rustyrar"));
                         }
-                        ui.label(RichText::new(format!("RustyRAR v{APP_VERSION} by Sujalx7")).small().weak());
+                        ui.label(RichText::new(format!("RustyRAR v{APP_VERSION} {}", s.menu_about_by)).small().weak());
                     });
                 });
             });
@@ -883,51 +929,51 @@ impl RustyRarApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if Self::toolbar_btn(ui, "Add", "➕", ACCENT, !busy) {
+                    if Self::toolbar_btn(ui, s.tb_add, "➕", ACCENT, !busy) {
                         self.show_create = true;
                     }
-                    if Self::toolbar_btn(ui, "Open", "📂", Color32::from_rgb(234, 179, 8), !busy) {
-                        if let Some(p) = dialogs::open_archive_dialog() {
+                    if Self::toolbar_btn(ui, s.tb_open, "📂", Color32::from_rgb(234, 179, 8), !busy) {
+                        if let Some(p) = dialogs::open_archive_dialog(self.lang) {
                             self.open_archive(p);
                         }
                     }
                     ui.separator();
-                    if Self::toolbar_btn(ui, "Extract To", "📤", Color32::from_rgb(59, 130, 246), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, s.tb_extract_to, "📤", Color32::from_rgb(59, 130, 246), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
-                            if let Some(dir) = dialogs::pick_folder_dialog("Select Extract Folder") {
+                            if let Some(dir) = dialogs::pick_folder_dialog(s.dlg_pick_extract_folder) {
                                 self.start_extract(l.archive_path, ExtractTarget::Custom(dir), Vec::new(), true);
                             }
                         }
                     }
-                    if Self::toolbar_btn(ui, "Smart", "⚡", Color32::from_rgb(34, 197, 94), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, s.tb_smart, "⚡", Color32::from_rgb(34, 197, 94), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             let tgt = Self::smart_extract_target(&l);
                             let mode_lbl = match tgt {
-                                ExtractTarget::Here => "Here (single root item)",
-                                ExtractTarget::ToFolder => "New subfolder (multiple items)",
-                                ExtractTarget::Custom(_) => "Custom",
+                                ExtractTarget::Here => s.smart_here,
+                                ExtractTarget::ToFolder => s.smart_to_folder,
+                                ExtractTarget::Custom(_) => s.smart_custom,
                             };
-                            self.toast = Some(format!("Smart Extract → {mode_lbl}"));
+                            self.toast = Some(i18n::fmt_smart_toast(self.lang, mode_lbl));
                             self.start_extract(l.archive_path, tgt, Vec::new(), true);
                         }
                     }
-                    if Self::toolbar_btn(ui, "Test", "✔", Color32::from_rgb(16, 185, 129), has_listing && !busy) {
+                    if Self::toolbar_btn(ui, s.tb_test, "✔", Color32::from_rgb(16, 185, 129), has_listing && !busy) {
                         if let Some(l) = self.listing.clone() {
                             self.start_test(l.archive_path);
                         }
                     }
                     ui.separator();
-                    if Self::toolbar_btn(ui, "Find", "🔍", Color32::from_rgb(96, 165, 250), has_listing) {
+                    if Self::toolbar_btn(ui, s.tb_find, "🔍", Color32::from_rgb(96, 165, 250), has_listing) {
                         // Focus stays on filter box in address bar
-                        self.toast = Some("Type in the Filter box on the right to search entries.".into());
+                        self.toast = Some(s.find_toast.into());
                     }
-                    if Self::toolbar_btn(ui, "Info", "ℹ", Color32::from_rgb(56, 189, 248), true) {
+                    if Self::toolbar_btn(ui, s.tb_info, "ℹ", Color32::from_rgb(56, 189, 248), true) {
                         self.show_settings = true;
                     }
                     #[cfg(not(windows))]
-                    let set_lbl = "Settings";
+                    let set_lbl = s.tb_settings;
                     #[cfg(windows)]
-                    let set_lbl = if self.update_available_dot { "Settings*" } else { "Settings" };
+                    let set_lbl = if self.update_available_dot { s.tb_settings_update } else { s.tb_settings };
                     if Self::toolbar_btn(ui, set_lbl, "⚙", Color32::from_rgb(156, 163, 175), true) {
                         self.show_settings = true;
                     }
@@ -951,7 +997,7 @@ impl RustyRarApp {
                         .listing
                         .as_ref()
                         .map(|l| l.archive_path.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Drop an archive here or click Open...".to_owned());
+                        .unwrap_or_else(|| s.addr_placeholder.to_owned());
                     let filter_w = 190.0;
                     let addr_w = (ui.available_width() - filter_w - 22.0).max(160.0);
                     ui.add_enabled(
@@ -961,7 +1007,7 @@ impl RustyRarApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .desired_width(filter_w)
-                            .hint_text("Filter entries..."),
+                            .hint_text(s.filter_hint),
                     );
                 });
             });
@@ -989,7 +1035,7 @@ impl RustyRarApp {
                                 .show_percentage(),
                         );
                         ui.label(cur_file);
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(s.btn_cancel).clicked() {
                             self.cancel.cancel();
                         }
                         ctx.request_repaint_after(std::time::Duration::from_millis(60));
@@ -999,19 +1045,19 @@ impl RustyRarApp {
                         ui.label(RichText::new(msg).color(Color32::from_rgb(34, 197, 94)).small());
                     } else if let Some(l) = &self.listing {
                         ui.label(
-                            RichText::new(format!(
-                                "Total {} folders and {} files  •  {} unpacked ({} packed, {})",
+                            RichText::new(i18n::fmt_status_summary(
+                                self.lang,
                                 l.folder_count,
                                 l.entry_count,
-                                fmt_bytes(l.total_uncompressed),
-                                fmt_bytes(l.archive_size),
-                                l.format_label,
+                                &fmt_bytes(l.total_uncompressed),
+                                &fmt_bytes(l.archive_size),
+                                &l.format_label,
                             ))
                             .small(),
                         );
                     } else {
                         ui.label(
-                            RichText::new(format!("RustyRAR v{APP_VERSION}  •  ZIP / RAR / 7Z / TAR / ZST  •  Zero WebView2"))
+                            RichText::new(format!("RustyRAR v{APP_VERSION}  •  ZIP / RAR / 7Z / TAR / ZST  •  {}", s.status_zero_webview))
                                 .small()
                                 .weak(),
                         );
@@ -1053,13 +1099,13 @@ impl RustyRarApp {
                         .spacing([18.0, 3.0])
                         .min_col_width(68.0)
                         .show(ui, |ui| {
-                            ui.strong("Name");
-                            ui.strong("Size");
-                            ui.strong("Type");
-                            ui.strong("Packed");
-                            ui.strong("Ratio");
-                            ui.strong("Modified");
-                            ui.strong("Method");
+                            ui.strong(s.col_name);
+                            ui.strong(s.col_size);
+                            ui.strong(s.col_type);
+                            ui.strong(s.col_packed);
+                            ui.strong(s.col_ratio);
+                            ui.strong(s.col_modified);
+                            ui.strong(s.col_method);
                             ui.end_row();
 
                             for e in entries.iter().take(3000) {
@@ -1072,12 +1118,12 @@ impl RustyRarApp {
                                     fmt_bytes(e.size)
                                 });
                                 let ext_type = if e.is_dir {
-                                    "File folder".to_owned()
+                                    s.type_folder.to_owned()
                                 } else {
                                     e.name
                                         .rsplit_once('.')
-                                        .map(|(_, ext)| format!("{} File", ext.to_ascii_uppercase()))
-                                        .unwrap_or_else(|| "File".to_owned())
+                                        .map(|(_, ext)| i18n::fmt_ext_file(self.lang, &ext.to_ascii_uppercase()))
+                                        .unwrap_or_else(|| s.type_file.to_owned())
                                 };
                                 ui.label(ext_type);
                                 ui.label(
@@ -1108,21 +1154,18 @@ impl RustyRarApp {
                         ui.image((tex.id(), Vec2::splat(96.0)));
                     }
                     ui.add_space(14.0);
-                    ui.heading(RichText::new("Drop an archive here to open").size(22.0).strong());
+                    ui.heading(RichText::new(s.empty_title).size(22.0).strong());
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("Supports ZIP, RAR (extract), 7Z, TAR, TAR.GZ, TAR.ZST, GZ, and ZST")
-                            .weak(),
-                    );
+                    ui.label(RichText::new(s.empty_subtitle).weak());
                     ui.add_space(18.0);
                     ui.horizontal(|ui| {
                         ui.add_space(ui.available_width() / 2.0 - 115.0);
-                        if ui.button("Open Archive").clicked() {
-                            if let Some(p) = dialogs::open_archive_dialog() {
+                        if ui.button(s.btn_open_archive).clicked() {
+                            if let Some(p) = dialogs::open_archive_dialog(self.lang) {
                                 self.open_archive(p);
                             }
                         }
-                        if ui.button("Create Archive").clicked() {
+                        if ui.button(s.btn_create_archive).clicked() {
                             self.show_create = true;
                         }
                     });
@@ -1133,22 +1176,23 @@ impl RustyRarApp {
         // Create Archive modal
         if self.show_create {
             let mut open = self.show_create;
-            egui::Window::new("Create Archive")
+            egui::Window::new(s.create_window_title)
+                .id(egui::Id::new("create_archive_window"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(480.0)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.button("Add Files").clicked() {
-                            self.create_inputs.extend(dialogs::pick_files_dialog());
+                        if ui.button(s.btn_add_files).clicked() {
+                            self.create_inputs.extend(dialogs::pick_files_dialog(self.lang));
                         }
-                        if ui.button("Add Folder").clicked() {
-                            if let Some(d) = dialogs::pick_folder_dialog("Select Folder to Compress") {
+                        if ui.button(s.btn_add_folder).clicked() {
+                            if let Some(d) = dialogs::pick_folder_dialog(s.dlg_pick_compress_folder) {
                                 self.create_inputs.push(d);
                             }
                         }
-                        if ui.button("Clear").clicked() {
+                        if ui.button(s.btn_clear).clicked() {
                             self.create_inputs.clear();
                         }
                     });
@@ -1159,7 +1203,7 @@ impl RustyRarApp {
                         .inner_margin(Margin::same(8.0))
                         .show(ui, |ui| {
                             if self.create_inputs.is_empty() {
-                                ui.label(RichText::new("No files or folders selected.").weak());
+                                ui.label(RichText::new(s.create_no_inputs).weak());
                             } else {
                                 ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
                                     for p in &self.create_inputs {
@@ -1170,7 +1214,7 @@ impl RustyRarApp {
                         });
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        ui.label("Format:");
+                        ui.label(s.lbl_format);
                         for fmt in [
                             ArchiveFormat::Zip,
                             ArchiveFormat::SevenZ,
@@ -1187,33 +1231,33 @@ impl RustyRarApp {
                     if self.create_format == ArchiveFormat::Rar {
                         if rar_ready {
                             ui.label(
-                                RichText::new(format!("Using external Rar.exe: {}", self.rar_exe_path.trim()))
+                                RichText::new(format!("{} {}", s.rar_using_prefix, self.rar_exe_path.trim()))
                                     .small()
                                     .color(Color32::from_rgb(89, 195, 123)),
                             );
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Creating .rar requires WinRAR's external Rar.exe.")
+                                    RichText::new(s.rar_requires_notice)
                                         .small()
                                         .color(Color32::from_rgb(245, 158, 11)),
                                 );
-                                if ui.small_button("Configure in Settings").clicked() {
+                                if ui.small_button(s.btn_configure_settings).clicked() {
                                     self.show_settings = true;
                                 }
                             });
                         }
                     }
                     ui.horizontal(|ui| {
-                        ui.label("Compression:");
-                        ui.selectable_value(&mut self.create_level, CompressionLevel::Store, "Store");
-                        ui.selectable_value(&mut self.create_level, CompressionLevel::Fast, "Fast");
-                        ui.selectable_value(&mut self.create_level, CompressionLevel::Normal, "Normal");
-                        ui.selectable_value(&mut self.create_level, CompressionLevel::Maximum, "Max");
+                        ui.label(s.lbl_compression);
+                        ui.selectable_value(&mut self.create_level, CompressionLevel::Store, s.level_store);
+                        ui.selectable_value(&mut self.create_level, CompressionLevel::Fast, s.level_fast);
+                        ui.selectable_value(&mut self.create_level, CompressionLevel::Normal, s.level_normal);
+                        ui.selectable_value(&mut self.create_level, CompressionLevel::Maximum, s.level_max);
                     });
                     if self.create_format.supports_encryption() || self.create_format == ArchiveFormat::Rar {
                         ui.horizontal(|ui| {
-                            ui.label("Password (optional):");
+                            ui.label(s.lbl_password_opt);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.create_password)
                                     .password(true)
@@ -1228,7 +1272,7 @@ impl RustyRarApp {
                     if ui
                         .add_enabled(
                             can_go,
-                            egui::Button::new(RichText::new("Create Archive").color(Color32::WHITE))
+                            egui::Button::new(RichText::new(s.btn_create_archive).color(Color32::WHITE))
                                 .fill(ACCENT),
                         )
                         .clicked()
@@ -1241,7 +1285,7 @@ impl RustyRarApp {
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "archive".into());
                         let default_name = format!("{stem}.{ext}");
-                        if let Some(out) = dialogs::save_archive_dialog(&default_name, ext) {
+                        if let Some(out) = dialogs::save_archive_dialog(&default_name, ext, self.lang) {
                             let pw = (!self.create_password.is_empty())
                                 .then(|| self.create_password.clone());
                             let inputs = self.create_inputs.clone();
@@ -1255,25 +1299,31 @@ impl RustyRarApp {
         // Settings modal
         if self.show_settings {
             let mut open = self.show_settings;
-            egui::Window::new("Settings")
+            egui::Window::new(s.settings_window_title)
+                .id(egui::Id::new("settings_window"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(440.0)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Color theme:");
-                        ui.selectable_value(&mut self.theme, ThemeMode::Dark, "Dark");
-                        ui.selectable_value(&mut self.theme, ThemeMode::Light, "Light");
+                        ui.label(s.lbl_language);
+                        let mut selected_lang = self.lang;
+                        ui.selectable_value(&mut selected_lang, Language::En, "English");
+                        ui.selectable_value(&mut selected_lang, Language::Es, "Español");
+                        if selected_lang != self.lang {
+                            self.set_language(selected_lang);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(s.lbl_color_theme);
+                        ui.selectable_value(&mut self.theme, ThemeMode::Dark, s.theme_dark);
+                        ui.selectable_value(&mut self.theme, ThemeMode::Light, s.theme_light);
                     });
                     ui.add_space(8.0);
                     ui.separator();
-                    ui.strong("External RAR Encoder (optional, Total Commander style)");
-                    ui.label(
-                        RichText::new("Point to WinRAR's Rar.exe to enable creating .rar archives without bundling proprietary code.")
-                            .small()
-                            .weak(),
-                    );
+                    ui.strong(s.rar_section_title);
+                    ui.label(RichText::new(s.rar_section_desc).small().weak());
                     ui.horizontal(|ui| {
                         if ui
                             .add(
@@ -1283,21 +1333,21 @@ impl RustyRarApp {
                             )
                             .changed()
                         {
-                            Self::save_rar_exe_path(&self.rar_exe_path);
+                            self.save_settings();
                         }
-                        if ui.button("Browse...").clicked() {
-                            if let Some(p) = dialogs::pick_rar_exe_dialog() {
+                        if ui.button(s.btn_browse).clicked() {
+                            if let Some(p) = dialogs::pick_rar_exe_dialog(self.lang) {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                Self::save_rar_exe_path(&self.rar_exe_path);
+                                self.save_settings();
                             }
                         }
-                        if ui.button("Auto-detect").clicked() {
+                        if ui.button(s.btn_autodetect).clicked() {
                             if let Some(p) = Self::detect_rar_exe() {
                                 self.rar_exe_path = p.to_string_lossy().into_owned();
-                                Self::save_rar_exe_path(&self.rar_exe_path);
-                                self.toast = Some(format!("Found Rar.exe: {}", self.rar_exe_path));
+                                self.save_settings();
+                                self.toast = Some(i18n::fmt_found_rar(self.lang, &self.rar_exe_path));
                             } else {
-                                self.last_error = Some("Rar.exe not found in default WinRAR paths or PATH.".to_owned());
+                                self.last_error = Some(s.rar_not_found_err.to_owned());
                             }
                         }
                     });
@@ -1305,9 +1355,9 @@ impl RustyRarApp {
                         && std::path::Path::new(self.rar_exe_path.trim()).is_file();
                     ui.label(
                         RichText::new(if rar_ok {
-                            "Status: Rar.exe found — creating .rar archives is enabled."
+                            s.rar_status_found
                         } else {
-                            "Status: Not configured (extracting .rar still works built-in)."
+                            s.rar_status_missing
                         })
                         .small()
                         .color(if rar_ok {
@@ -1321,38 +1371,38 @@ impl RustyRarApp {
                     {
                         let mut enabled = self.ctx_menu_enabled;
                         if ui
-                            .checkbox(&mut enabled, "Windows Explorer right-click menu (HKCU, no admin)")
+                            .checkbox(&mut enabled, s.ctx_menu_checkbox)
                             .changed()
                         {
-                            match context_menu::set_enabled(enabled) {
+                            match context_menu::set_enabled(enabled, self.lang) {
                                 Ok(st) => self.ctx_menu_enabled = st.enabled,
                                 Err(e) => self.last_error = Some(e),
                             }
                         }
                         ui.separator();
                         ui.horizontal(|ui| {
-                            ui.strong("Updates");
-                            ui.label(RichText::new(format!("Current: v{APP_VERSION}")).weak());
+                            ui.strong(s.updates_title);
+                            ui.label(RichText::new(i18n::fmt_current_version(self.lang, APP_VERSION)).weak());
                             if ui
-                                .add_enabled(!self.update_checking, egui::Button::new("Check now"))
+                                .add_enabled(!self.update_checking, egui::Button::new(s.btn_check_now))
                                 .clicked()
                             {
                                 self.trigger_update_check(ctx.clone());
                             }
                         });
                         if self.update_checking {
-                            ui.label(RichText::new("Checking GitHub Releases...").weak());
+                            ui.label(RichText::new(s.updates_checking).weak());
                         } else if let Some(err) = &self.update_error {
                             ui.label(RichText::new(err).color(Color32::from_rgb(248, 113, 113)).small());
                         } else if let Some(info) = self.update_info.clone() {
                             if info.update_available {
                                 ui.label(
-                                    RichText::new(format!("New version v{} available!", info.latest_version))
+                                    RichText::new(i18n::fmt_new_version(self.lang, &info.latest_version))
                                         .color(ACCENT)
                                         .strong(),
                                 );
                                 if let (Some(url), Some(name)) = (info.installer_url, info.installer_name) {
-                                    if ui.button("Download & Install Update").clicked() {
+                                    if ui.button(s.btn_download_install).clicked() {
                                         if let Err(e) = updater::download_and_launch_installer(&url, &name) {
                                             self.update_error = Some(e);
                                         } else {
@@ -1362,7 +1412,7 @@ impl RustyRarApp {
                                 }
                             } else {
                                 ui.label(
-                                    RichText::new("You are on the latest version.")
+                                    RichText::new(s.updates_latest)
                                         .color(Color32::from_rgb(89, 195, 123)),
                                 );
                             }
@@ -1370,7 +1420,7 @@ impl RustyRarApp {
                         ui.separator();
                     }
                     ui.horizontal(|ui| {
-                        ui.label("About RustyRAR by Sujalx7 —");
+                        ui.label(s.about_prefix);
                         ui.hyperlink_to("github.com/Sujalx77/Rustyrar", GITHUB_URL);
                     });
                 });
