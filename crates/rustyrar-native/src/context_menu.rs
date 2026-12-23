@@ -108,6 +108,36 @@ pub fn set_enabled(enable: bool) -> Result<ContextMenuStatus, String> {
     app_cmd
         .set_value("", &format!("\"{exe_str}\" \"%1\""))
         .map_err(|e| e.to_string())?;
+    let (app_here, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractHere")
+        .map_err(|e| e.to_string())?;
+    app_here
+        .set_value("", &"Extract Here (RustyRAR)")
+        .map_err(|e| e.to_string())?;
+    app_here
+        .set_value("Icon", &icon_val)
+        .map_err(|e| e.to_string())?;
+    let (app_here_cmd, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractHere\command")
+        .map_err(|e| e.to_string())?;
+    app_here_cmd
+        .set_value("", &format!("\"{exe_str}\" extract --here \"%1\""))
+        .map_err(|e| e.to_string())?;
+    let (app_folder, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractFolder")
+        .map_err(|e| e.to_string())?;
+    app_folder
+        .set_value("", &"Extract to Folder (RustyRAR)")
+        .map_err(|e| e.to_string())?;
+    app_folder
+        .set_value("Icon", &icon_val)
+        .map_err(|e| e.to_string())?;
+    let (app_folder_cmd, _) = hkcu
+        .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractFolder\command")
+        .map_err(|e| e.to_string())?;
+    app_folder_cmd
+        .set_value("", &format!("\"{exe_str}\" extract --to-folder \"%1\""))
+        .map_err(|e| e.to_string())?;
     let (supported, _) = hkcu
         .create_subkey(r"Software\Classes\Applications\rustyrar-desktop.exe\SupportedTypes")
         .map_err(|e| e.to_string())?;

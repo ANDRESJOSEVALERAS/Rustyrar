@@ -51,6 +51,8 @@ $appIcon.Dispose()
 $appCmd = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe\shell\open\command", $true)
 $appCmd.SetValue("", "`"$ExecutablePath`" `"%1`"")
 $appCmd.Dispose()
+Set-ShellCommand "Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractHere" "Extract Here (RustyRAR)" "`"$ExecutablePath`" extract --here `"%1`""
+Set-ShellCommand "Software\Classes\Applications\rustyrar-desktop.exe\shell\RustyRAR.ExtractFolder" "Extract to Folder (RustyRAR)" "`"$ExecutablePath`" extract --to-folder `"%1`""
 $supKey = $hkcu.CreateSubKey("Software\Classes\Applications\rustyrar-desktop.exe\SupportedTypes", $true)
 
 foreach ($ext in @(".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".zst")) {
